@@ -9,7 +9,7 @@
 :TODO_SET: plans
 :PLANS_SINCE: [2026-09-25 Fri]
 :END:
-*** COMPLETE RNA-seq biopipe module refactor
+*** DONE_PLAN RNA-seq biopipe module refactor
 :PROPERTIES:
 :ID:       90d164a6-2d08-4b2f-af13-e912d2dde8c4
 :END:
@@ -1636,7 +1636,7 @@ datadir: "test"
 rna_repo: "/home/jeszyman/repos/rna-seq"
 factor_str: "run group"
 #+end_src
-** Integration testing                  :smk:
+** Integration testing                                                  :smk:
 :PROPERTIES:
 :header-args:snakemake: :tangle ./workflow/int_test.smk
 :END:

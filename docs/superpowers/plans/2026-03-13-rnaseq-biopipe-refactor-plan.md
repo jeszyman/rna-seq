@@ -1,5 +1,7 @@
 # RNA-seq Biopipe Module Refactor Implementation Plan
 
+Plan state: [[id:90d164a6-2d08-4b2f-af13-e912d2dde8c4]] in rna-seq.org. This file does not record state.
+
 > **For agentic workers:** REQUIRED: Use superpowers:subagent-driven-development (if subagents available) or superpowers:executing-plans to implement this plan. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Rewrite rna-seq repository as a production biopipe module following emseq/frag patterns, covering FASTQ through differential expression and functional enrichment.
