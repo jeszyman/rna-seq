@@ -1,0 +1,27 @@
+# rna-seq production configuration template. Paths expand ${HOME}.
+main-data-dir: /path/to/large/storage/rna-seq
+
+sample-tsv-path: /path/to/samples.tsv
+
+refs:
+  REF_NAME:
+    fasta: /path/to/genome.fa.gz
+    gtf: /path/to/annotation.gtf.gz
+
+envs:
+  align: envs/rnaseq-align-conda-env.yaml
+  qc: envs/rnaseq-qc-conda-env.yaml
+  r: envs/rnaseq-r-conda-env.yaml
+
+repos:
+  rnaseq: ${HOME}/repos/rna-seq
+
+de-map:
+  EXPERIMENT_NAME:
+    libs: ["LIBRARY_ID_1", "LIBRARY_ID_2", "LIBRARY_ID_3", "LIBRARY_ID_4"]
+    ref_name: REF_NAME
+    align_method: ["star", "salmon"]
+    design: "~ group"
+    contrast: ["group", "TEST_LEVEL", "REFERENCE_LEVEL"]
+    tools: ["deseq2", "edger", "limma"]
+    orgdb: "org.Hs.eg.db"

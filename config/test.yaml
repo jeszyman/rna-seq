@@ -1,10 +1,11 @@
 # config/test.yaml
 # Test pipeline configuration for RNA-seq biopipe module.
 # Tangled from rna-seq.org. Edit the org file, not this file.
+# Relative paths are read from the directory Snakemake runs in, the repository root.
 
 main-data-dir: tests/full
 
-sample-tsv-path: data/test-samples.tsv
+sample-tsv-path: config/samples_test.tsv
 
 refs:
   mm10_chr19:
@@ -16,10 +17,11 @@ refs:
     gtf: tests/full/inputs/hg38_chr22.gtf.gz
     star_sa_bases: 11
 
+# Environment YAML paths, absolute or relative to repos.rnaseq.
 envs:
-  align: "${HOME}/repos/rna-seq/config/rnaseq-align-conda-env.yaml"
-  qc: "${HOME}/repos/rna-seq/config/rnaseq-qc-conda-env.yaml"
-  r: "${HOME}/repos/rna-seq/config/rnaseq-r-env.yaml"
+  align: envs/rnaseq-align-conda-env.yaml
+  qc: envs/rnaseq-qc-conda-env.yaml
+  r: envs/rnaseq-r-conda-env.yaml
 
 repos:
   rnaseq: .

@@ -25,6 +25,29 @@ def resolve_config_paths(config_dict):
 
 resolve_config_paths(config)
 
+def check_config(cfg, schema_path):
+    # Report every schema violation and every undeclared top-level key in one
+    # pass, then stop on violations, so a config is fixed in one round rather
+    # than one missing key per run.
+    import sys
+    import yaml
+    import jsonschema
+    from snakemake.exceptions import WorkflowError
+    with open(schema_path) as fh:
+        schema = yaml.safe_load(fh)
+    errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(cfg),
+                    key=lambda e: [str(p) for p in e.absolute_path])
+    for e in errors:
+        where = "/".join(str(p) for p in e.absolute_path) or "<root>"
+        print(f"config error at {where}: {e.message}", file=sys.stderr)
+    for k in sorted(set(cfg) - set(schema.get("properties", {}))):
+        print(f"config warning: key '{k}' is not declared in {schema_path}; the workflow does not read it", file=sys.stderr)
+    if errors:
+        raise WorkflowError(f"{len(errors)} config error(s) listed above")
+
+# workflow.current_basedir is the directory of this file, whichever Snakefile included it.
+check_config(config, os.path.join(workflow.current_basedir, "..", "config", "config.schema.yaml"))
+
 # ------------------------------------------------------------------------------
 # Constants
 # ------------------------------------------------------------------------------
@@ -35,12 +58,17 @@ D_LOGS      = f"{D_DATA}/logs"
 D_BENCHMARK = f"{D_DATA}/benchmark"
 D_INPUTS    = f"{D_DATA}/inputs"
 
-ENV_ALIGN = config["envs"]["align"]
-ENV_QC    = config["envs"]["qc"]
-ENV_R     = config["envs"]["r"]
-
 R_RNASEQ   = config["repos"]["rnaseq"]
 SAMPLE_TSV = config["sample-tsv-path"]
+
+# Snakemake reads a relative conda path from the directory of the snakefile that
+# holds the rule, so the environment paths are made absolute here.
+def env_path(key):
+    return os.path.abspath(os.path.join(R_RNASEQ, config["envs"][key]))
+
+ENV_ALIGN = env_path("align")
+ENV_QC    = env_path("qc")
+ENV_R     = env_path("r")
 
 # ------------------------------------------------------------------------------
 # Sample Table

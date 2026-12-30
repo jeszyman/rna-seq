@@ -1,0 +1,16 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - bioconductor-clusterprofiler=4.18.4
+  - bioconductor-deseq2=1.50.2
+  - bioconductor-edger=4.8.2
+  - bioconductor-limma=3.66.0
+  - bioconductor-org.hs.eg.db=3.22.0
+  - bioconductor-org.mm.eg.db=3.22.0
+  - bioconductor-tximport=1.38.2
+  - r-argparse=2.3.1
+  - r-cowplot=1.2.0
+  - r-ggrepel=0.9.6
+  - r-pheatmap=1.0.13
+  - r-tidyverse=2.0.0

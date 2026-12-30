@@ -1,0 +1,87 @@
+$schema: "https://json-schema.org/draft/2020-12/schema"
+title: rna-seq wrapper configuration
+type: object
+required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
+properties:
+  main-data-dir:
+    type: string
+    description: root of the data tree; results go to rnaseq/, logs/, and benchmark/ under it, and raw FASTQ files are read from inputs/
+  sample-tsv-path:
+    type: string
+    description: tab-separated sample sheet with the columns library_id, r1_basename, r2_basename, and the columns the design formulas name
+  refs:
+    type: object
+    description: reference genomes, keyed by the name that de-map entries give as ref_name
+    minProperties: 1
+    additionalProperties:
+      type: object
+      required: [fasta, gtf]
+      properties:
+        fasta:
+          type: string
+          description: genome FASTA file, plain or gzipped
+        gtf:
+          type: string
+          description: gene annotation GTF file, plain or gzipped
+        star_sa_bases:
+          type: integer
+          minimum: 1
+          description: STAR --genomeSAindexNbases; the module passes 14 when the key is absent
+  envs:
+    type: object
+    description: conda environment YAML paths, absolute or relative to repos.rnaseq
+    required: [align, qc, r]
+    properties:
+      align:
+        type: string
+      qc:
+        type: string
+      r:
+        type: string
+  repos:
+    type: object
+    required: [rnaseq]
+    properties:
+      rnaseq:
+        type: string
+        description: path of this repository checkout
+  de-map:
+    type: object
+    description: experiments, keyed by the experiment name used in output file names
+    minProperties: 1
+    additionalProperties:
+      type: object
+      required: [libs, ref_name, align_method, design, contrast, tools, orgdb]
+      properties:
+        libs:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: library_id values of the experiment
+        ref_name:
+          type: string
+          description: a key of refs
+        align_method:
+          type: array
+          minItems: 1
+          items:
+            enum: [star, salmon]
+        design:
+          type: string
+          description: R model formula over sample-sheet columns
+        contrast:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: string
+          description: factor, test level, reference level
+        tools:
+          type: array
+          minItems: 1
+          items:
+            enum: [deseq2, edger, limma]
+        orgdb:
+          type: string
+          description: Bioconductor OrgDb package name

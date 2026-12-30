@@ -1,0 +1,7 @@
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - qualimap=2.3
+  - rseqc=5.0.4
+  - ucsc-gtftogenepred=482

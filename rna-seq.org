@@ -300,74 +300,225 @@ jobs:
       - name: Full pipeline test
         run: snakemake -s workflows/test.smk --use-conda --cores 4
 #+end_src
+*** Snakefile
+:PROPERTIES:
+:ID:       2c735ccd-a443-479a-a104-25781d45c2a5
+:header-args:snakemake: :tangle ./Snakefile
+:END:
+
+The root Snakefile lets =snakemake -n= plan the fixture run from the repository root without =-s=.
+
+#+begin_src snakemake
+include: "workflows/test.smk"
+
+# A rule in an included file is never the default target, so the entry point names it.
+rule default:
+    default_target: True
+    input: rules.all.input
+#+end_src
 ** Conda environmental YAMLs
 :PROPERTIES:
 :ID:       34766da5-5988-4742-8f36-ab0d2d47d950
 :END:
 
-The pipeline has three environments, and each rule names one of them in its =conda:= directive.
+The pipeline has three environments, and their packages are pinned to exact versions.
 
 *** Alignment and FASTQ quality control
 :PROPERTIES:
 :ID:       4eefae54-3026-41da-821a-0bdc4b976323
-:header-args:yaml: :tangle ./config/rnaseq-align-conda-env.yaml :comments no
+:header-args:yaml: :tangle ./envs/rnaseq-align-conda-env.yaml :comments no
 :END:
 
 #+begin_src yaml
-# config/rnaseq-align-conda-env.yaml
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - fastp
-  - fastqc
-  - gffread
-  - multiqc
-  - salmon
-  - samtools
-  - star
-  - subread
+  - fastp=1.1.0
+  - fastqc=0.12.1
+  - gffread=0.12.7
+  - multiqc=1.33
+  - salmon=1.11.4
+  - samtools=1.23
+  - star=2.7.11b
+  - subread=2.1.1
 #+end_src
 *** BAM quality control
 :PROPERTIES:
 :ID:       bedbb30d-323f-4282-82fb-5291053da26d
-:header-args:yaml: :tangle ./config/rnaseq-qc-conda-env.yaml :comments no
+:header-args:yaml: :tangle ./envs/rnaseq-qc-conda-env.yaml :comments no
 :END:
 
 #+begin_src yaml
-# config/rnaseq-qc-conda-env.yaml
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - qualimap
-  - rseqc
-  - ucsc-gtftogenepred
+  - qualimap=2.3
+  - rseqc=5.0.4
+  - ucsc-gtftogenepred=482
 #+end_src
 *** R and Bioconductor
 :PROPERTIES:
 :ID:       78265a11-e7d3-4c4b-b02b-9864929bb9de
-:header-args:yaml: :tangle ./config/rnaseq-r-env.yaml :comments no
+:header-args:yaml: :tangle ./envs/rnaseq-r-conda-env.yaml :comments no
 :END:
 
 #+begin_src yaml
-# config/rnaseq-r-env.yaml
 channels:
   - conda-forge
   - bioconda
 dependencies:
-  - bioconductor-clusterprofiler
-  - bioconductor-deseq2
-  - bioconductor-edger
-  - bioconductor-limma
-  - bioconductor-org.hs.eg.db
-  - bioconductor-org.mm.eg.db
-  - bioconductor-tximport
-  - r-argparse
-  - r-cowplot
-  - r-ggrepel
-  - r-pheatmap
-  - r-tidyverse
+  - bioconductor-clusterprofiler=4.18.4
+  - bioconductor-deseq2=1.50.2
+  - bioconductor-edger=4.8.2
+  - bioconductor-limma=3.66.0
+  - bioconductor-org.hs.eg.db=3.22.0
+  - bioconductor-org.mm.eg.db=3.22.0
+  - bioconductor-tximport=1.38.2
+  - r-argparse=2.3.1
+  - r-cowplot=1.2.0
+  - r-ggrepel=0.9.6
+  - r-pheatmap=1.0.13
+  - r-tidyverse=2.0.0
+#+end_src
+** Pipeline configuration
+:PROPERTIES:
+:ID:       75650131-fec7-499e-b1c8-5ec2246b8ed5
+:END:
+*** common.yaml
+:PROPERTIES:
+:ID:       f27aab54-2123-4392-93ab-bf3918e965a8
+:header-args:yaml: :tangle ./config/common.yaml
+:END:
+
+A project copies this template and the test wrapper, fills in its references, sample sheet, and experiments, and names the copied config on the wrapper's =configfile:= line.
+
+#+begin_src yaml
+# rna-seq production configuration template. Paths expand ${HOME}.
+main-data-dir: /path/to/large/storage/rna-seq
+
+sample-tsv-path: /path/to/samples.tsv
+
+refs:
+  REF_NAME:
+    fasta: /path/to/genome.fa.gz
+    gtf: /path/to/annotation.gtf.gz
+
+envs:
+  align: envs/rnaseq-align-conda-env.yaml
+  qc: envs/rnaseq-qc-conda-env.yaml
+  r: envs/rnaseq-r-conda-env.yaml
+
+repos:
+  rnaseq: ${HOME}/repos/rna-seq
+
+de-map:
+  EXPERIMENT_NAME:
+    libs: ["LIBRARY_ID_1", "LIBRARY_ID_2", "LIBRARY_ID_3", "LIBRARY_ID_4"]
+    ref_name: REF_NAME
+    align_method: ["star", "salmon"]
+    design: "~ group"
+    contrast: ["group", "TEST_LEVEL", "REFERENCE_LEVEL"]
+    tools: ["deseq2", "edger", "limma"]
+    orgdb: "org.Hs.eg.db"
+#+end_src
+*** config.schema.yaml
+:PROPERTIES:
+:ID:       13da3f23-8230-4767-a468-0288b23586ac
+:header-args:yaml: :tangle ./config/config.schema.yaml
+:END:
+
+The schema declares the keys the wrapper reads, and the wrapper's =check_config= validates the loaded config against it. The =description= lines are the config documentation.
+
+#+begin_src yaml
+$schema: "https://json-schema.org/draft/2020-12/schema"
+title: rna-seq wrapper configuration
+type: object
+required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
+properties:
+  main-data-dir:
+    type: string
+    description: root of the data tree; results go to rnaseq/, logs/, and benchmark/ under it, and raw FASTQ files are read from inputs/
+  sample-tsv-path:
+    type: string
+    description: tab-separated sample sheet with the columns library_id, r1_basename, r2_basename, and the columns the design formulas name
+  refs:
+    type: object
+    description: reference genomes, keyed by the name that de-map entries give as ref_name
+    minProperties: 1
+    additionalProperties:
+      type: object
+      required: [fasta, gtf]
+      properties:
+        fasta:
+          type: string
+          description: genome FASTA file, plain or gzipped
+        gtf:
+          type: string
+          description: gene annotation GTF file, plain or gzipped
+        star_sa_bases:
+          type: integer
+          minimum: 1
+          description: STAR --genomeSAindexNbases; the module passes 14 when the key is absent
+  envs:
+    type: object
+    description: conda environment YAML paths, absolute or relative to repos.rnaseq
+    required: [align, qc, r]
+    properties:
+      align:
+        type: string
+      qc:
+        type: string
+      r:
+        type: string
+  repos:
+    type: object
+    required: [rnaseq]
+    properties:
+      rnaseq:
+        type: string
+        description: path of this repository checkout
+  de-map:
+    type: object
+    description: experiments, keyed by the experiment name used in output file names
+    minProperties: 1
+    additionalProperties:
+      type: object
+      required: [libs, ref_name, align_method, design, contrast, tools, orgdb]
+      properties:
+        libs:
+          type: array
+          minItems: 1
+          items:
+            type: string
+          description: library_id values of the experiment
+        ref_name:
+          type: string
+          description: a key of refs
+        align_method:
+          type: array
+          minItems: 1
+          items:
+            enum: [star, salmon]
+        design:
+          type: string
+          description: R model formula over sample-sheet columns
+        contrast:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: string
+          description: factor, test level, reference level
+        tools:
+          type: array
+          minItems: 1
+          items:
+            enum: [deseq2, edger, limma]
+        orgdb:
+          type: string
+          description: Bioconductor OrgDb package name
 #+end_src
 ** RNA-seq processing
 :PROPERTIES:
@@ -1596,7 +1747,7 @@ if (!is.null(kegg_res) && nrow(as.data.frame(kegg_res)) > 0) {
 
 The test inputs are synthetic and are written by the [[id:5ec5abd9-8940-4501-8044-cc40eaf721c6][test-data script]]. The script writes two references, a 10,000-base contig of bases drawn uniformly at random with a GTF file of three two-exon genes, one named mm10_chr19 and one named hg38_chr22. The reference files hold none of the mouse chromosome 19 or human chromosome 22 sequence. The script also writes eight libraries of 1,000 read pairs with 100-base reads, drawn uniformly at random and independently of the two contigs.
 
-The sample sheet [[file:data/test-samples.tsv]] assigns libraries lib001 to lib004 to the mouse experiment (two =ctrl=, two =exp=) and libraries lib005 to lib008 to the human experiment (two =normal=, two =tumor=).
+The sample sheet [[file:config/samples_test.tsv]] gives the FASTQ file names, the group, and the organism of each library. Libraries lib001 to lib004 are mouse (two =ctrl=, two =exp=), and libraries lib005 to lib008 are human (two =normal=, two =tumor=).
 
 *** Test configuration
 :PROPERTIES:
@@ -1608,10 +1759,11 @@ The sample sheet [[file:data/test-samples.tsv]] assigns libraries lib001 to lib0
 # config/test.yaml
 # Test pipeline configuration for RNA-seq biopipe module.
 # Tangled from rna-seq.org. Edit the org file, not this file.
+# Relative paths are read from the directory Snakemake runs in, the repository root.
 
 main-data-dir: tests/full
 
-sample-tsv-path: data/test-samples.tsv
+sample-tsv-path: config/samples_test.tsv
 
 refs:
   mm10_chr19:
@@ -1623,10 +1775,11 @@ refs:
     gtf: tests/full/inputs/hg38_chr22.gtf.gz
     star_sa_bases: 11
 
+# Environment YAML paths, absolute or relative to repos.rnaseq.
 envs:
-  align: "${HOME}/repos/rna-seq/config/rnaseq-align-conda-env.yaml"
-  qc: "${HOME}/repos/rna-seq/config/rnaseq-qc-conda-env.yaml"
-  r: "${HOME}/repos/rna-seq/config/rnaseq-r-env.yaml"
+  align: envs/rnaseq-align-conda-env.yaml
+  qc: envs/rnaseq-qc-conda-env.yaml
+  r: envs/rnaseq-r-conda-env.yaml
 
 repos:
   rnaseq: .
@@ -1685,6 +1838,29 @@ def resolve_config_paths(config_dict):
 
 resolve_config_paths(config)
 
+def check_config(cfg, schema_path):
+    # Report every schema violation and every undeclared top-level key in one
+    # pass, then stop on violations, so a config is fixed in one round rather
+    # than one missing key per run.
+    import sys
+    import yaml
+    import jsonschema
+    from snakemake.exceptions import WorkflowError
+    with open(schema_path) as fh:
+        schema = yaml.safe_load(fh)
+    errors = sorted(jsonschema.Draft202012Validator(schema).iter_errors(cfg),
+                    key=lambda e: [str(p) for p in e.absolute_path])
+    for e in errors:
+        where = "/".join(str(p) for p in e.absolute_path) or "<root>"
+        print(f"config error at {where}: {e.message}", file=sys.stderr)
+    for k in sorted(set(cfg) - set(schema.get("properties", {}))):
+        print(f"config warning: key '{k}' is not declared in {schema_path}; the workflow does not read it", file=sys.stderr)
+    if errors:
+        raise WorkflowError(f"{len(errors)} config error(s) listed above")
+
+# workflow.current_basedir is the directory of this file, whichever Snakefile included it.
+check_config(config, os.path.join(workflow.current_basedir, "..", "config", "config.schema.yaml"))
+
 # ------------------------------------------------------------------------------
 # Constants
 # ------------------------------------------------------------------------------
@@ -1695,12 +1871,17 @@ D_LOGS      = f"{D_DATA}/logs"
 D_BENCHMARK = f"{D_DATA}/benchmark"
 D_INPUTS    = f"{D_DATA}/inputs"
 
-ENV_ALIGN = config["envs"]["align"]
-ENV_QC    = config["envs"]["qc"]
-ENV_R     = config["envs"]["r"]
-
 R_RNASEQ   = config["repos"]["rnaseq"]
 SAMPLE_TSV = config["sample-tsv-path"]
+
+# Snakemake reads a relative conda path from the directory of the snakefile that
+# holds the rule, so the environment paths are made absolute here.
+def env_path(key):
+    return os.path.abspath(os.path.join(R_RNASEQ, config["envs"][key]))
+
+ENV_ALIGN = env_path("align")
+ENV_QC    = env_path("qc")
+ENV_R     = env_path("r")
 
 # ------------------------------------------------------------------------------
 # Sample Table
