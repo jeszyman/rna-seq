@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY (tangled from rna-seq.org)
+# Tangled from rna-seq.org. Edit the org file, not this file.
 
 library(argparse)
 library(tidyverse)
@@ -51,7 +51,7 @@ contrast_ref <- args$contrast[3]
 coef_test <- paste0(contrast_factor, contrast_test)
 coef_ref <- paste0(contrast_factor, contrast_ref)
 
-# If reference level is the intercept, coef_ref won't exist — use coef_test directly
+# When the reference level is the intercept, the design has no coef_ref column, so coef_test is tested directly.
 if (coef_test %in% colnames(design)) {
   contrast_vec <- makeContrasts(contrasts = coef_test, levels = design)
   fit2 <- contrasts.fit(fit, contrast_vec)

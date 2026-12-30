@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY (tangled from rna-seq.org)
+# Tangled from rna-seq.org. Edit the org file, not this file.
 
 library(argparse)
 library(tidyverse)

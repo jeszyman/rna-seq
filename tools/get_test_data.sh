@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # tools/get_test_data.sh
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY (tangled from rna-seq.org)
+# Tangled from rna-seq.org. Edit the org file, not this file.
 #
 # Generate or download test data for the RNA-seq biopipe module.
 # Creates synthetic FASTQ files and minimal reference FASTA/GTF stubs

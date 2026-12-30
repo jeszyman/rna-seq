@@ -1,5 +1,5 @@
 #!/usr/bin/env Rscript
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY (tangled from rna-seq.org)
+# Tangled from rna-seq.org. Edit the org file, not this file.
 
 library(argparse)
 library(tidyverse)
@@ -42,7 +42,8 @@ if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
 } else {
   write_tsv(tibble(message = "No significant GO terms found"), args$out_go_tsv)
   pdf(args$out_go_plot)
-  plot.new(); text(0.5, 0.5, "No significant GO terms")
+  plot.new()
+  text(0.5, 0.5, "No significant GO terms")
   dev.off()
 }
 
@@ -63,6 +64,7 @@ if (!is.null(kegg_res) && nrow(as.data.frame(kegg_res)) > 0) {
 } else {
   write_tsv(tibble(message = "No significant KEGG pathways found"), args$out_kegg_tsv)
   pdf(args$out_kegg_plot)
-  plot.new(); text(0.5, 0.5, "No significant KEGG pathways")
+  plot.new()
+  text(0.5, 0.5, "No significant KEGG pathways")
   dev.off()
 }

@@ -1,6 +1,6 @@
 # workflows/test.smk
 # ============================================================
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY (tangled from rna-seq.org)
+# Tangled from rna-seq.org. Edit the org file, not this file.
 # ============================================================
 # RNA-SEQ FULL PIPELINE TEST WRAPPER SNAKEFILE
 
