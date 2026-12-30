@@ -343,6 +343,28 @@ TSWLatexianTemp*
 # REVTeX puts footnotes in the bibliography by default, unless the nofootinbib
 # option is specified. Footnotes are the stored in a file with suffix Notes.bib.
 # Uncomment the next line to have this generated file ignored.
-#*Notes.bibdocs/superpowers/
+#*Notes.bib
+
+docs/superpowers/
 tests/full/rnaseq/bams/
 tests/full/rnaseq/fastqs/
+
+# --- biopipe-specific ignores (appended to basecamp gitignore) ---
+
+# Test outputs (keep inputs tracked)
+tests/full/*
+!tests/full/inputs/
+!tests/full/inputs/**
+
+# Pipeline logs and benchmarks
+tests/benchmark/
+tests/logs/
+
+# Snakemake
+.snakemake/
+
+# Tangled backup files
+*.org~
+
+# Self-contained HTML reading copy of the Method, rebuilt by org_update.sh
+METHOD.html
