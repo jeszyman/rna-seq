@@ -1,0 +1,51 @@
+
+# Project overview
+
+This repository holds a [Snakemake](https://snakemake.readthedocs.io) workflow for bulk RNA sequencing of paired-end libraries, from FASTQ files to differential expression and functional enrichment. The workflow trims reads with fastp and checks them with FastQC. It counts reads per gene by STAR alignment with featureCounts and by Salmon quantification with tximport, and the config names the methods to run for an experiment. The workflow tests differential expression with DESeq2, edgeR, and limma-voom, and it tests the genes a tool calls significant for Gene Ontology and KEGG enrichment with clusterProfiler. It reports alignment quality with RSeQC, Qualimap, and MultiQC, and it plots a principal component analysis of an experiment's count matrix.  
+
+The workflow has not completed a run. The committed test inputs are random sequences, and their reads do not align to the test references, so a run on them stops at featureCounts and at Salmon quantification.  
+
+
+# Key files
+
+-   [rna-seq.org](rna-seq.org) is the source of the workflows, scripts, configs, and environment files.
+-   [workflows/rnaseq.smk](workflows/rnaseq.smk) is the module, and [workflows/test.smk](workflows/test.smk) is the wrapper that runs it on the test inputs.
+-   [config/test.yaml](config/test.yaml) is the test config, [config/common.yaml](config/common.yaml) is the template for a project's config, and [config/config.schema.yaml](config/config.schema.yaml) is the schema the wrapper checks a config against.
+-   [config/samples\_test.tsv](config/samples_test.tsv) is the test sample sheet, with one row per library.
+-   [scripts/](scripts/) holds the R scripts the rules call.
+
+
+# Directory structure
+
+    rna-seq/
+    ├── rna-seq.org        literate source; tangles the files below
+    ├── README.md          exported from the README section
+    ├── LICENSE            MIT
+    ├── CITATION.cff       how to cite this software
+    ├── Snakefile          entry point: includes workflows/test.smk
+    ├── config/            run settings (common.yaml, test.yaml, the schema, the test sample sheet)
+    ├── envs/              conda environment YAMLs
+    ├── workflows/         the Snakemake module and the test wrapper
+    ├── scripts/           R scripts called by rules
+    ├── tools/             repository tooling (org update, test data)
+    └── tests/
+        ├── unit/          pytest tests
+        └── full/inputs/   test inputs
+
+
+# Change log
+
+-   Development since last tag  
+    -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-30 Wed] </span></span> Biopipe audit. `rna-seq.org` holds the workflow, scripts, configs, and environment files as tangle blocks. The wrapper checks the config against `config/config.schema.yaml`. The test config uses paths relative to the repository. The conda environments moved to `envs/` with versions pinned to the installed ones. The test sample sheet moved to `config/samples_test.tsv`. Added `LICENSE`, `CITATION.cff`, a root `Snakefile`, `README.md`, `config/common.yaml`, and a unit test of the config schema. No rule computes a different result.
+-   <span class="timestamp-wrapper"><span class="timestamp">[2022-10-28 Fri] </span></span> Stable 1.0.1 libraries\_tsv naming abstracted
+-   <span class="timestamp-wrapper"><span class="timestamp">[2022-10-28 Fri] </span></span> Stable 1.0.0 Basic edgeR run
+
+
+# Working in this repo
+
+-   The committed files are complete and runnable without Emacs. `rna-seq.org` is their source of truth, and the workflows, scripts, configs, environment files, and tests are tangled from it. The next tangle overwrites a change made in a tangled file, so contributors without Emacs should send changes as a patch and say which file they touched.
+-   With Snakemake 7.32.4 installed, `snakemake -n` from the repository root plans the run on the test inputs, and `snakemake --use-conda` builds the three environments in `envs/` before it runs.
+-   The unit tests run with `python -m pytest -q tests/unit` in an environment with pytest, PyYAML, and jsonschema.
+-   `tools/get_test_data.sh` writes the test inputs again and replaces the committed ones.
+-   `tools/shell/org_update.sh` tangles, exports README.md, and runs the git workflow. It depends on the maintainer's Emacs setup.
+

@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "rna-seq"
+authors:
+  - family-names: Szymanski
+    given-names: Jeffrey
+license: MIT
+repository-code: "https://github.com/jeszyman/rna-seq"

@@ -5,7 +5,7 @@ required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
 properties:
   main-data-dir:
     type: string
-    description: root of the data tree; results go to rnaseq/, logs/, and benchmark/ under it, and raw FASTQ files are read from inputs/
+    description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/
   sample-tsv-path:
     type: string
     description: tab-separated sample sheet with the columns library_id, r1_basename, r2_basename, and the columns the design formulas name
@@ -26,7 +26,7 @@ properties:
         star_sa_bases:
           type: integer
           minimum: 1
-          description: STAR --genomeSAindexNbases; the module passes 14 when the key is absent
+          description: value of STAR --genomeSAindexNbases, 14 when the key is absent
   envs:
     type: object
     description: conda environment YAML paths, absolute or relative to repos.rnaseq

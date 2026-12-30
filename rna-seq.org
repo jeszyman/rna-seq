@@ -3,6 +3,58 @@
 :ID:       2a6a5dac-151e-42e8-a80a-74f77ad0d4ca
 :header-args: :tangle no :mkdirp yes :noweb yes
 :END:
+** README
+:PROPERTIES:
+:ID:       6bb1e360-3346-43ea-9865-a4abb96b7681
+:export_file_name: README
+:END:
+*** Project overview
+
+This repository holds a [[https://snakemake.readthedocs.io][Snakemake]] workflow for bulk RNA sequencing of paired-end libraries, from FASTQ files to differential expression and functional enrichment. The workflow trims reads with fastp and checks them with FastQC. It counts reads per gene by STAR alignment with featureCounts and by Salmon quantification with tximport, and the config names the methods to run for an experiment. The workflow tests differential expression with DESeq2, edgeR, and limma-voom, and it tests the genes a tool calls significant for Gene Ontology and KEGG enrichment with clusterProfiler. It reports alignment quality with RSeQC, Qualimap, and MultiQC, and it plots a principal component analysis of an experiment's count matrix.
+
+The workflow has not completed a run. The committed test inputs are random sequences, and their reads do not align to the test references, so a run on them stops at featureCounts and at Salmon quantification.
+
+*** Key files
+
+- [[file:rna-seq.org][rna-seq.org]] is the source of the workflows, scripts, configs, and environment files.
+- [[file:workflows/rnaseq.smk][workflows/rnaseq.smk]] is the module, and [[file:workflows/test.smk][workflows/test.smk]] is the wrapper that runs it on the test inputs.
+- [[file:config/test.yaml][config/test.yaml]] is the test config, [[file:config/common.yaml][config/common.yaml]] is the template for a project's config, and [[file:config/config.schema.yaml][config/config.schema.yaml]] is the schema the wrapper checks a config against.
+- [[file:config/samples_test.tsv][config/samples_test.tsv]] is the test sample sheet, with one row per library.
+- [[file:scripts/][scripts/]] holds the R scripts the rules call.
+
+*** Directory structure
+
+#+begin_example
+rna-seq/
+├── rna-seq.org        literate source; tangles the files below
+├── README.md          exported from the README section
+├── LICENSE            MIT
+├── CITATION.cff       how to cite this software
+├── Snakefile          entry point: includes workflows/test.smk
+├── config/            run settings (common.yaml, test.yaml, the schema, the test sample sheet)
+├── envs/              conda environment YAMLs
+├── workflows/         the Snakemake module and the test wrapper
+├── scripts/           R scripts called by rules
+├── tools/             repository tooling (org update, test data)
+└── tests/
+    ├── unit/          pytest tests
+    └── full/inputs/   test inputs
+#+end_example
+
+*** Change log
+
+- Development since last tag
+  - [2026-12-30 Wed] Biopipe audit. =rna-seq.org= holds the workflow, scripts, configs, and environment files as tangle blocks. The wrapper checks the config against =config/config.schema.yaml=. The test config uses paths relative to the repository. The conda environments moved to =envs/= with versions pinned to the installed ones. The test sample sheet moved to =config/samples_test.tsv=. Added =LICENSE=, =CITATION.cff=, a root =Snakefile=, =README.md=, =config/common.yaml=, and a unit test of the config schema. No rule computes a different result.
+- [2022-10-28 Fri] Stable 1.0.1 libraries_tsv naming abstracted
+- [2022-10-28 Fri] Stable 1.0.0 Basic edgeR run
+
+*** Working in this repo
+
+- The committed files are complete and runnable without Emacs. =rna-seq.org= is their source of truth, and the workflows, scripts, configs, environment files, and tests are tangled from it. The next tangle overwrites a change made in a tangled file, so contributors without Emacs should send changes as a patch and say which file they touched.
+- With Snakemake 7.32.4 installed, ~snakemake -n~ from the repository root plans the run on the test inputs, and ~snakemake --use-conda~ builds the three environments in =envs/= before it runs.
+- The unit tests run with ~python -m pytest -q tests/unit~ in an environment with pytest, PyYAML, and jsonschema.
+- ~tools/get_test_data.sh~ writes the test inputs again and replaces the committed ones.
+- ~tools/shell/org_update.sh~ tangles, exports README.md, and runs the git workflow. It depends on the maintainer's Emacs setup.
 ** Plans
 :PROPERTIES:
 :TODO_SET: plans
@@ -23,22 +75,65 @@
 :header-args:bash: :tangle ./tools/shell/org_update.sh
 :END:
 
-The script tangles this file and exports it to Markdown through the maintainer's running Emacs.
+The script tangles this file, exports the [[id:6bb1e360-3346-43ea-9865-a4abb96b7681][README]] heading to README.md, and then stages, commits, and pushes the changed files in the repository.
 
 #+begin_src bash
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Tangle rna-seq.org and export README
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-ORG_FILE="${REPO_DIR}/rna-seq.org"
+source ~/repos/basecamp/lib/basecamp_functions.sh
 
-emacsclient --socket-name ~/.emacs.d/server/server \
-  --eval "(progn
-    (find-file \"${ORG_FILE}\")
-    (revert-buffer t t)
-    (org-babel-tangle)
-    (org-md-export-to-markdown))"
+REPOS=(rna-seq)
+
+REPO_DIR=~/repos/rna-seq
+README_ORG="$REPO_DIR/rna-seq.org"
+README_NODE=6bb1e360-3346-43ea-9865-a4abb96b7681
+README_EXPORT=~/repos/html/scripts/emacs_export_header_to_markdown.py
+
+save_in_emacs() {
+  if command -v emacsclient >/dev/null 2>&1 && emacsclient -e "(progn t)" >/dev/null 2>&1; then
+    emacsclient -e "(save-some-buffers t)" >/dev/null
+  fi
+}
+
+update_exports() {
+  pushd "$REPO_DIR" >/dev/null
+  python3 "$README_EXPORT" --org_file "$README_ORG" --node_id "$README_NODE"
+  popd >/dev/null
+}
+
+tangle_repo_org() {
+  local repo=$1
+  local org_file=~/repos/"$repo"/"$repo".org
+  if [[ -f "$org_file" ]]; then
+    tangle "$org_file" || { echo "tangle failed for $repo"; return 1; }
+  fi
+}
+
+git_update_repo() {
+  local repo=$1
+  pushd ~/repos/"$repo" >/dev/null || return 1
+  if ! output=$(git_wkflow_up 2>&1); then
+    echo "$output"
+  else
+    echo -e "$(date)\n$output"
+  fi
+  popd >/dev/null
+}
+
+main() {
+  save_in_emacs
+  for repo in "${REPOS[@]}"; do
+    tangle_repo_org "$repo" || true
+  done
+  update_exports
+  save_in_emacs
+  for repo in "${REPOS[@]}"; do
+    git_update_repo "$repo" || true
+  done
+}
+
+main "$@"
 #+end_src
 *** Tool to get in-repo test data
 :PROPERTIES:
@@ -300,6 +395,56 @@ jobs:
       - name: Full pipeline test
         run: snakemake -s workflows/test.smk --use-conda --cores 4
 #+end_src
+*** License
+:PROPERTIES:
+:ID:       cde6c551-ebad-41a7-9e6d-fe53ebc37d79
+:header-args:text: :tangle ./LICENSE
+:END:
+
+The code is released under the MIT license.
+
+#+begin_src text
+MIT License
+
+Copyright (c) 2026 Jeffrey Szymanski
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+#+end_src
+*** Citation
+:PROPERTIES:
+:ID:       a531cc52-e59d-4c19-89d9-d644b1a82caf
+:header-args:yaml: :tangle ./CITATION.cff
+:END:
+
+A tagged release adds =version= and =date-released=.
+
+#+begin_src yaml
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "rna-seq"
+authors:
+  - family-names: Szymanski
+    given-names: Jeffrey
+license: MIT
+repository-code: "https://github.com/jeszyman/rna-seq"
+#+end_src
 *** Snakefile
 :PROPERTIES:
 :ID:       2c735ccd-a443-479a-a104-25781d45c2a5
@@ -429,7 +574,7 @@ de-map:
 :header-args:yaml: :tangle ./config/config.schema.yaml
 :END:
 
-The schema declares the keys the wrapper reads, and the wrapper's =check_config= validates the loaded config against it. The =description= lines are the config documentation.
+A run on your own samples needs a config file with the keys below and a sample sheet. The wrapper stops with a message when a required key is missing or a value has the wrong type.
 
 #+begin_src yaml
 $schema: "https://json-schema.org/draft/2020-12/schema"
@@ -439,7 +584,7 @@ required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
 properties:
   main-data-dir:
     type: string
-    description: root of the data tree; results go to rnaseq/, logs/, and benchmark/ under it, and raw FASTQ files are read from inputs/
+    description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/
   sample-tsv-path:
     type: string
     description: tab-separated sample sheet with the columns library_id, r1_basename, r2_basename, and the columns the design formulas name
@@ -460,7 +605,7 @@ properties:
         star_sa_bases:
           type: integer
           minimum: 1
-          description: STAR --genomeSAindexNbases; the module passes 14 when the key is absent
+          description: value of STAR --genomeSAindexNbases, 14 when the key is absent
   envs:
     type: object
     description: conda environment YAML paths, absolute or relative to repos.rnaseq
@@ -1982,6 +2127,65 @@ rule symlink_input_fastqs:
 # ------------------------------------------------------------------------------
 
 include: "rnaseq.smk"
+#+end_src
+*** Unit tests
+:PROPERTIES:
+:ID:       e2bc1ff8-4d3f-401b-8891-bceef2a48fcc
+:header-args:python: :tangle ./tests/unit/test_config_schema.py
+:END:
+
+The test config and the config template must pass the schema, and a config with a missing reference file, an unknown tool, or a short contrast must fail it.
+
+#+begin_src python
+"""The committed configs pass config/config.schema.yaml, and broken ones fail it."""
+import copy
+from pathlib import Path
+
+import jsonschema
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def load(rel):
+    with open(REPO / rel) as fh:
+        return yaml.safe_load(fh)
+
+
+@pytest.fixture(scope="module")
+def validator():
+    schema = load("config/config.schema.yaml")
+    jsonschema.Draft202012Validator.check_schema(schema)
+    return jsonschema.Draft202012Validator(schema)
+
+
+@pytest.mark.parametrize("rel", ["config/test.yaml", "config/common.yaml"])
+def test_committed_config_passes(validator, rel):
+    cfg = load(rel)
+    assert list(validator.iter_errors(cfg)) == []
+    assert set(cfg) <= set(validator.schema["properties"])
+
+
+def break_missing_gtf(cfg):
+    del cfg["refs"]["mm10_chr19"]["gtf"]
+
+
+def break_unknown_tool(cfg):
+    cfg["de-map"]["mouse_test"]["tools"] = ["deseq3"]
+
+
+def break_short_contrast(cfg):
+    cfg["de-map"]["human_test"]["contrast"] = ["group", "tumor"]
+
+
+@pytest.mark.parametrize(
+    "breaker", [break_missing_gtf, break_unknown_tool, break_short_contrast]
+)
+def test_broken_config_fails(validator, breaker):
+    cfg = copy.deepcopy(load("config/test.yaml"))
+    breaker(cfg)
+    assert len(list(validator.iter_errors(cfg))) == 1
 #+end_src
 ** Processes fro analysis of gene expression
 :PROPERTIES:
@@ -3835,9 +4039,6 @@ CLOSED: [2022-10-26 Wed 13:48]
 **** Pipeline Directed Acyclic Graphs
 **** Prerequisites for local integration testing
 - See configuation file (./config/int_test.yaml) for required parameters and versioned singularity container
-**** Changelog
-- [2022-10-28 Fri] Stable 1.0.1 libraries_tsv naming abstracted
-- [2022-10-28 Fri] Stable 1.0.0 Basic edgeR run
 
 ** Development                                                          :dev:
 *** Version 1.0.0
