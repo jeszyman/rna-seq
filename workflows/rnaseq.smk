@@ -39,6 +39,8 @@ rule rnaseq_fastp:
         cmd = f"{D_LOGS}/{{library_id}}_rnaseq_fastp.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_rnaseq_fastp.tsv"
+    resources:
+        concurrency = 50,
     threads: 8
     output:
         r1   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R1.fastq.gz",
@@ -68,6 +70,8 @@ rule rnaseq_fastqc:
         f"{D_BENCHMARK}/{{library_id}}_{{processing}}_{{read}}_rnaseq_fastqc.tsv"
     params:
         out_dir = f"{D_RNASEQ}/qc",
+    resources:
+        concurrency = 10,
     threads: 2
     output:
         html = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.html",
@@ -98,6 +102,8 @@ rule rnaseq_star_index:
     params:
         genome_dir     = f"{D_RNASEQ}/ref/star/{{ref_name}}",
         sa_index_bases = lambda wc: RNASEQ_REFS[wc.ref_name].get("star_sa_bases", 14),
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         sa = f"{D_RNASEQ}/ref/star/{{ref_name}}/SA",
@@ -145,6 +151,8 @@ rule rnaseq_star_align:
     params:
         genome_dir = f"{D_RNASEQ}/ref/star/{{ref_name}}",
         prefix     = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.",
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
@@ -173,6 +181,8 @@ rule rnaseq_featurecounts:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.tsv"
+    resources:
+        concurrency = 25,
     threads: 4
     output:
         counts  = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
@@ -205,6 +215,8 @@ rule rnaseq_salmon_index:
         f"{D_BENCHMARK}/{{ref_name}}_rnaseq_salmon_index.tsv"
     params:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         info = f"{D_RNASEQ}/ref/salmon/{{ref_name}}/info.json",
@@ -260,6 +272,8 @@ rule rnaseq_salmon_quant:
     params:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
         out_dir   = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon",
+    resources:
+        concurrency = 50,
     threads: 8
     output:
         quant = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon/quant.sf",
@@ -296,6 +310,8 @@ rule rnaseq_tximport:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_tximport.tsv"
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_tximport.R",
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         rds = f"{D_RNASEQ}/counts/{{experiment}}.salmon.txi.rds",
@@ -325,6 +341,8 @@ rule rnaseq_merge_featurecounts:
         cmd = f"{D_LOGS}/{{experiment}}_rnaseq_merge_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_merge_featurecounts.tsv"
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv = f"{D_RNASEQ}/counts/{{experiment}}.star.featurecounts.tsv",
@@ -365,6 +383,8 @@ rule rnaseq_eda:
         script     = f"{R_RNASEQ}/scripts/rnaseq_eda.R",
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         pca = f"{D_RNASEQ}/eda/{{experiment}}.{{align_method}}.pca.pdf",
@@ -399,6 +419,8 @@ rule rnaseq_rseqc:
     params:
         prefix = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}",
         bed    = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         read_dist = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}.read_distribution.txt",
@@ -432,6 +454,8 @@ rule rnaseq_qualimap:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.tsv"
     params:
         out_dir = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+    resources:
+        concurrency = 10,
     threads: 4
     output:
         report = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}/qualimapReport.html",
@@ -463,6 +487,8 @@ rule rnaseq_multiqc:
         cmd = f"{D_LOGS}/rnaseq_multiqc.log",
     benchmark:
         f"{D_BENCHMARK}/rnaseq_multiqc.tsv"
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         html = f"{D_RNASEQ}/qc/multiqc.html",
@@ -498,6 +524,8 @@ rule rnaseq_deseq2:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.deseq2_results.tsv",
@@ -533,6 +561,8 @@ rule rnaseq_edger:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.edger_results.tsv",
@@ -568,6 +598,8 @@ rule rnaseq_limma:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.limma_results.tsv",
@@ -604,6 +636,8 @@ rule rnaseq_enrichment:
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_enrichment.R",
         orgdb  = lambda wc: de_map[wc.experiment]["orgdb"],
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         go_tsv    = f"{D_RNASEQ}/enrichment/{{experiment}}.{{align_method}}.{{de_tool}}.go.tsv",

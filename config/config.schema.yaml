@@ -1,8 +1,12 @@
 $schema: "https://json-schema.org/draft/2020-12/schema"
 title: rna-seq wrapper configuration
 type: object
-required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
+required: [available-concurrency, main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
 properties:
+  available-concurrency:
+    type: integer
+    minimum: 1
+    description: concurrency budget of a run; each rule declares a cost (index and STAR alignment 100, light rules 10), and --resources concurrency=N overrides the key
   main-data-dir:
     type: string
     description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/

@@ -3,6 +3,8 @@
 # Tangled from rna-seq.org. Edit the org file, not this file.
 # Relative paths are read from the directory Snakemake runs in, the repository root.
 
+available-concurrency: 100
+
 main-data-dir: tests/full
 
 sample-tsv-path: config/samples_test.tsv

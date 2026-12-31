@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] Each rule declares a concurrency cost, and the new config key =available-concurrency= sets the budget of a run. A config written before this change needs the key. No rule computes a different result.
   - [2026-12-31 Thu] The comment at the top of the module names each variable the wrapper must define, and a unit test compares that list with the variables the rules use.
   - [2026-12-31 Thu] The module reads no config. The wrapper passes the reference genomes to it as =RNASEQ_REFS=. No rule computes a different result.
   - [2026-12-30 Wed] Biopipe audit. =rna-seq.org= holds the workflow, scripts, configs, and environment files as tangle blocks. The wrapper checks the config against =config/config.schema.yaml=. The test config uses paths relative to the repository. The conda environments moved to =envs/= with versions pinned to the installed ones. The test sample sheet moved to =config/samples_test.tsv=. Added =LICENSE=, =CITATION.cff=, a root =Snakefile=, =README.md=, =config/common.yaml=, and a unit test of the config schema. No rule computes a different result.
@@ -543,6 +544,8 @@ A project copies this template and the test wrapper, fills in its references, sa
 
 #+begin_src yaml
 # rna-seq production configuration template. Paths expand ${HOME}.
+available-concurrency: 100
+
 main-data-dir: /path/to/large/storage/rna-seq
 
 sample-tsv-path: /path/to/samples.tsv
@@ -582,8 +585,12 @@ A run on your own samples needs a config file with the keys below and a sample s
 $schema: "https://json-schema.org/draft/2020-12/schema"
 title: rna-seq wrapper configuration
 type: object
-required: [main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
+required: [available-concurrency, main-data-dir, sample-tsv-path, refs, envs, repos, de-map]
 properties:
+  available-concurrency:
+    type: integer
+    minimum: 1
+    description: concurrency budget of a run; each rule declares a cost (index and STAR alignment 100, light rules 10), and --resources concurrency=N overrides the key
   main-data-dir:
     type: string
     description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/
@@ -735,6 +742,8 @@ rule rnaseq_fastp:
         cmd = f"{D_LOGS}/{{library_id}}_rnaseq_fastp.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_rnaseq_fastp.tsv"
+    resources:
+        concurrency = 50,
     threads: 8
     output:
         r1   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R1.fastq.gz",
@@ -773,6 +782,8 @@ rule rnaseq_fastqc:
         f"{D_BENCHMARK}/{{library_id}}_{{processing}}_{{read}}_rnaseq_fastqc.tsv"
     params:
         out_dir = f"{D_RNASEQ}/qc",
+    resources:
+        concurrency = 10,
     threads: 2
     output:
         html = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.html",
@@ -816,6 +827,8 @@ rule rnaseq_star_index:
     params:
         genome_dir     = f"{D_RNASEQ}/ref/star/{{ref_name}}",
         sa_index_bases = lambda wc: RNASEQ_REFS[wc.ref_name].get("star_sa_bases", 14),
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         sa = f"{D_RNASEQ}/ref/star/{{ref_name}}/SA",
@@ -872,6 +885,8 @@ rule rnaseq_star_align:
     params:
         genome_dir = f"{D_RNASEQ}/ref/star/{{ref_name}}",
         prefix     = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.",
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
@@ -909,6 +924,8 @@ rule rnaseq_featurecounts:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.tsv"
+    resources:
+        concurrency = 25,
     threads: 4
     output:
         counts  = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
@@ -954,6 +971,8 @@ rule rnaseq_salmon_index:
         f"{D_BENCHMARK}/{{ref_name}}_rnaseq_salmon_index.tsv"
     params:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
+    resources:
+        concurrency = 100,
     threads: 8
     output:
         info = f"{D_RNASEQ}/ref/salmon/{{ref_name}}/info.json",
@@ -1018,6 +1037,8 @@ rule rnaseq_salmon_quant:
     params:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
         out_dir   = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon",
+    resources:
+        concurrency = 50,
     threads: 8
     output:
         quant = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon/quant.sf",
@@ -1064,6 +1085,8 @@ rule rnaseq_tximport:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_tximport.tsv"
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_tximport.R",
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         rds = f"{D_RNASEQ}/counts/{{experiment}}.salmon.txi.rds",
@@ -1136,6 +1159,8 @@ rule rnaseq_merge_featurecounts:
         cmd = f"{D_LOGS}/{{experiment}}_rnaseq_merge_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_merge_featurecounts.tsv"
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv = f"{D_RNASEQ}/counts/{{experiment}}.star.featurecounts.tsv",
@@ -1186,6 +1211,8 @@ rule rnaseq_eda:
         script     = f"{R_RNASEQ}/scripts/rnaseq_eda.R",
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         pca = f"{D_RNASEQ}/eda/{{experiment}}.{{align_method}}.pca.pdf",
@@ -1316,6 +1343,8 @@ rule rnaseq_rseqc:
     params:
         prefix = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}",
         bed    = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         read_dist = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}.read_distribution.txt",
@@ -1358,6 +1387,8 @@ rule rnaseq_qualimap:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.tsv"
     params:
         out_dir = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+    resources:
+        concurrency = 10,
     threads: 4
     output:
         report = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}/qualimapReport.html",
@@ -1398,6 +1429,8 @@ rule rnaseq_multiqc:
         cmd = f"{D_LOGS}/rnaseq_multiqc.log",
     benchmark:
         f"{D_BENCHMARK}/rnaseq_multiqc.tsv"
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         html = f"{D_RNASEQ}/qc/multiqc.html",
@@ -1448,6 +1481,8 @@ rule rnaseq_deseq2:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.deseq2_results.tsv",
@@ -1550,6 +1585,8 @@ rule rnaseq_edger:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.edger_results.tsv",
@@ -1671,6 +1708,8 @@ rule rnaseq_limma:
         input_type = lambda wc: "featurecounts" if wc.align_method == "star" else "tximport",
         design     = lambda wc: de_map[wc.experiment]["design"],
         contrast   = lambda wc: " ".join(de_map[wc.experiment]["contrast"]),
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         tsv     = f"{D_RNASEQ}/de/{{experiment}}.{{align_method}}.limma_results.tsv",
@@ -1805,6 +1844,8 @@ rule rnaseq_enrichment:
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_enrichment.R",
         orgdb  = lambda wc: de_map[wc.experiment]["orgdb"],
+    resources:
+        concurrency = 10,
     threads: 1
     output:
         go_tsv    = f"{D_RNASEQ}/enrichment/{{experiment}}.{{align_method}}.{{de_tool}}.go.tsv",
@@ -1925,6 +1966,8 @@ The sample sheet [[file:config/samples_test.tsv]] gives the FASTQ file names, th
 # Tangled from rna-seq.org. Edit the org file, not this file.
 # Relative paths are read from the directory Snakemake runs in, the repository root.
 
+available-concurrency: 100
+
 main-data-dir: tests/full
 
 sample-tsv-path: config/samples_test.tsv
@@ -2024,6 +2067,12 @@ def check_config(cfg, schema_path):
 
 # workflow.current_basedir is the directory of this file, whichever Snakefile included it.
 check_config(config, os.path.join(workflow.current_basedir, "..", "config", "config.schema.yaml"))
+
+# Concurrency budget: each rule declares a cost (resources: concurrency=N), and
+# the budget comes from available-concurrency unless --resources concurrency=N
+# is given on the command line.
+if "concurrency" not in workflow.global_resources:
+    workflow.global_resources["concurrency"] = int(config["available-concurrency"])
 
 # ------------------------------------------------------------------------------
 # Constants
@@ -2137,6 +2186,8 @@ rule symlink_input_fastqs:
     output:
         r1 = f"{D_RNASEQ}/fastqs/{{library_id}}.raw_R1.fastq.gz",
         r2 = f"{D_RNASEQ}/fastqs/{{library_id}}.raw_R2.fastq.gz",
+    resources:
+        concurrency = 1,
     shell:
         """
         mkdir -p "$(dirname "{output.r1}")"
@@ -2201,8 +2252,13 @@ def break_short_contrast(cfg):
     cfg["de-map"]["human_test"]["contrast"] = ["group", "tumor"]
 
 
+def break_no_concurrency_budget(cfg):
+    del cfg["available-concurrency"]
+
+
 @pytest.mark.parametrize(
-    "breaker", [break_missing_gtf, break_unknown_tool, break_short_contrast]
+    "breaker",
+    [break_missing_gtf, break_unknown_tool, break_short_contrast, break_no_concurrency_budget],
 )
 def test_broken_config_fails(validator, breaker):
     cfg = copy.deepcopy(load("config/test.yaml"))
@@ -2249,6 +2305,18 @@ def test_preamble_lists_no_unused_variable():
 
 def test_module_defines_no_constant():
     assert re.findall(r"^(?:[A-Z][A-Z_]*|de_map)\s*=", BODY, flags=re.M) == []
+
+
+def test_every_rule_declares_a_concurrency_cost():
+    rules = re.split(r"^rule ", BODY, flags=re.M)[1:]
+    assert len(rules) >= 17
+    missing = [r.split(":")[0] for r in rules if not re.search(r"^        concurrency = \d+,$", r, flags=re.M)]
+    assert missing == []
+
+
+def test_wrapper_sets_the_concurrency_budget():
+    wrapper = (REPO / "workflows" / "test.smk").read_text()
+    assert 'workflow.global_resources["concurrency"] = int(config["available-concurrency"])' in wrapper
 
 
 def test_scripts_run_through_repo_root():

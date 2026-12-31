@@ -48,6 +48,12 @@ def check_config(cfg, schema_path):
 # workflow.current_basedir is the directory of this file, whichever Snakefile included it.
 check_config(config, os.path.join(workflow.current_basedir, "..", "config", "config.schema.yaml"))
 
+# Concurrency budget: each rule declares a cost (resources: concurrency=N), and
+# the budget comes from available-concurrency unless --resources concurrency=N
+# is given on the command line.
+if "concurrency" not in workflow.global_resources:
+    workflow.global_resources["concurrency"] = int(config["available-concurrency"])
+
 # ------------------------------------------------------------------------------
 # Constants
 # ------------------------------------------------------------------------------
@@ -160,6 +166,8 @@ rule symlink_input_fastqs:
     output:
         r1 = f"{D_RNASEQ}/fastqs/{{library_id}}.raw_R1.fastq.gz",
         r2 = f"{D_RNASEQ}/fastqs/{{library_id}}.raw_R2.fastq.gz",
+    resources:
+        concurrency = 1,
     shell:
         """
         mkdir -p "$(dirname "{output.r1}")"

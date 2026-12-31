@@ -1,4 +1,6 @@
 # rna-seq production configuration template. Paths expand ${HOME}.
+available-concurrency: 100
+
 main-data-dir: /path/to/large/storage/rna-seq
 
 sample-tsv-path: /path/to/samples.tsv

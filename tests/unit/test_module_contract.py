@@ -34,6 +34,25 @@ def test_module_defines_no_constant():
     assert re.findall(r"^(?:[A-Z][A-Z_]*|de_map)\s*=", BODY, flags=re.M) == []
 
 
+def test_every_rule_declares_a_concurrency_cost():
+    rules = re.split(r"^rule ", BODY, flags=re.M)[1:]
+    assert len(rules) >= 17
+    missing = [
+        r.split(":")[0]
+        for r in rules
+        if not re.search(r"^        concurrency = \d+,$", r, flags=re.M)
+    ]
+    assert missing == []
+
+
+def test_wrapper_sets_the_concurrency_budget():
+    wrapper = (REPO / "workflows" / "test.smk").read_text()
+    assert (
+        'workflow.global_resources["concurrency"] = int(config["available-concurrency"])'
+        in wrapper
+    )
+
+
 def test_scripts_run_through_repo_root():
     calls = re.findall(r"=\s*f?\"(\S*scripts/\S+)\"", BODY)
     assert calls, "no script paths found"

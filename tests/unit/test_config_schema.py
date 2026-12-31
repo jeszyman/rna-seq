@@ -1,4 +1,5 @@
 """The committed configs pass config/config.schema.yaml, and broken ones fail it."""
+
 import copy
 from pathlib import Path
 
@@ -40,8 +41,18 @@ def break_short_contrast(cfg):
     cfg["de-map"]["human_test"]["contrast"] = ["group", "tumor"]
 
 
+def break_no_concurrency_budget(cfg):
+    del cfg["available-concurrency"]
+
+
 @pytest.mark.parametrize(
-    "breaker", [break_missing_gtf, break_unknown_tool, break_short_contrast]
+    "breaker",
+    [
+        break_missing_gtf,
+        break_unknown_tool,
+        break_short_contrast,
+        break_no_concurrency_budget,
+    ],
 )
 def test_broken_config_fails(validator, breaker):
     cfg = copy.deepcopy(load("config/test.yaml"))
