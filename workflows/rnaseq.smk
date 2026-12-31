@@ -72,15 +72,15 @@ rule rnaseq_star_index:
     message: "Build STAR genome index"
     conda: ENV_ALIGN
     input:
-        fasta = lambda wc: config["refs"][wc.ref_name]["fasta"],
-        gtf   = lambda wc: config["refs"][wc.ref_name]["gtf"],
+        fasta = lambda wc: RNASEQ_REFS[wc.ref_name]["fasta"],
+        gtf   = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_star_index.log",
     benchmark:
         f"{D_BENCHMARK}/{{ref_name}}_rnaseq_star_index.tsv"
     params:
         genome_dir     = f"{D_RNASEQ}/ref/star/{{ref_name}}",
-        sa_index_bases = lambda wc: config["refs"][wc.ref_name].get("star_sa_bases", 14),
+        sa_index_bases = lambda wc: RNASEQ_REFS[wc.ref_name].get("star_sa_bases", 14),
     threads: 8
     output:
         sa = f"{D_RNASEQ}/ref/star/{{ref_name}}/SA",
@@ -151,7 +151,7 @@ rule rnaseq_featurecounts:
     conda: ENV_ALIGN
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: config["refs"][wc.ref_name]["gtf"],
+        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.log",
     benchmark:
@@ -180,8 +180,8 @@ rule rnaseq_salmon_index:
     message: "Build Salmon index with decoy-aware gentrome"
     conda: ENV_ALIGN
     input:
-        fasta = lambda wc: config["refs"][wc.ref_name]["fasta"],
-        gtf   = lambda wc: config["refs"][wc.ref_name]["gtf"],
+        fasta = lambda wc: RNASEQ_REFS[wc.ref_name]["fasta"],
+        gtf   = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_salmon_index.log",
     benchmark:
@@ -272,7 +272,7 @@ rule rnaseq_tximport:
             library_id=de_map[wc.experiment]["libs"],
             ref_name=de_map[wc.experiment]["ref_name"],
         ),
-        gtf = lambda wc: config["refs"][de_map[wc.experiment]["ref_name"]]["gtf"],
+        gtf = lambda wc: RNASEQ_REFS[de_map[wc.experiment]["ref_name"]]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{experiment}}_rnaseq_tximport.log",
     benchmark:
@@ -374,7 +374,7 @@ rule rnaseq_rseqc:
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: config["refs"][wc.ref_name]["gtf"],
+        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_rseqc.log",
     benchmark:
@@ -408,7 +408,7 @@ rule rnaseq_qualimap:
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: config["refs"][wc.ref_name]["gtf"],
+        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.log",
     benchmark:

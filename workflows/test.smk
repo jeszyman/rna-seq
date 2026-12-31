@@ -61,6 +61,9 @@ D_INPUTS    = f"{D_DATA}/inputs"
 R_RNASEQ   = config["repos"]["rnaseq"]
 SAMPLE_TSV = config["sample-tsv-path"]
 
+# Reference genomes: name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
+RNASEQ_REFS = config["refs"]
+
 # Snakemake reads a relative conda path from the directory of the snakefile that
 # holds the rule, so the environment paths are made absolute here.
 def env_path(key):
