@@ -1,9 +1,7 @@
-library_id	r1_basename	r2_basename	group	organism
-lib001	lib001_R1.fastq.gz	lib001_R2.fastq.gz	ctrl	mouse
-lib002	lib002_R1.fastq.gz	lib002_R2.fastq.gz	ctrl	mouse
-lib003	lib003_R1.fastq.gz	lib003_R2.fastq.gz	exp	mouse
-lib004	lib004_R1.fastq.gz	lib004_R2.fastq.gz	exp	mouse
-lib005	lib005_R1.fastq.gz	lib005_R2.fastq.gz	normal	human
-lib006	lib006_R1.fastq.gz	lib006_R2.fastq.gz	normal	human
-lib007	lib007_R1.fastq.gz	lib007_R2.fastq.gz	tumor	human
-lib008	lib008_R1.fastq.gz	lib008_R2.fastq.gz	tumor	human
+library_id	r1_basename	r2_basename	group	sample_title
+SRR896663	SRR896663_1.fastq.gz	SRR896663_2.fastq.gz	UHRR	SEQC_ILM_BGI_A_1_L01_ATCACG_AC0AYTACXX
+SRR896679	SRR896679_1.fastq.gz	SRR896679_2.fastq.gz	UHRR	SEQC_ILM_BGI_A_2_L01_ACAGTG_AC0AYTACXX
+SRR896695	SRR896695_1.fastq.gz	SRR896695_2.fastq.gz	UHRR	SEQC_ILM_BGI_A_3_L01_GATCAG_AC0AYTACXX
+SRR896743	SRR896743_1.fastq.gz	SRR896743_2.fastq.gz	HBRR	SEQC_ILM_BGI_B_1_L01_CGATGT_AC0AYTACXX
+SRR896759	SRR896759_1.fastq.gz	SRR896759_2.fastq.gz	HBRR	SEQC_ILM_BGI_B_2_L01_GCCAAT_AC0AYTACXX
+SRR896775	SRR896775_1.fastq.gz	SRR896775_2.fastq.gz	HBRR	SEQC_ILM_BGI_B_3_L01_TAGCTT_AC0AYTACXX

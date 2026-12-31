@@ -10,14 +10,10 @@ main-data-dir: tests/full
 sample-tsv-path: config/samples_test.tsv
 
 refs:
-  mm10_chr19:
-    fasta: tests/full/inputs/mm10_chr19.fa.gz
-    gtf: tests/full/inputs/mm10_chr19.gtf.gz
-    star_sa_bases: 11
-  hg38_chr22:
-    fasta: tests/full/inputs/hg38_chr22.fa.gz
-    gtf: tests/full/inputs/hg38_chr22.gtf.gz
-    star_sa_bases: 11
+  GRCh38_chr22_slice:
+    fasta: tests/full/inputs/GRCh38_chr22_slice.fa.gz
+    gtf: tests/full/inputs/GRCh38_chr22_slice.gtf.gz
+    star_sa_bases: 10
 
 # Environment YAML paths, absolute or relative to repos.rnaseq.
 envs:
@@ -29,19 +25,11 @@ repos:
   rnaseq: .
 
 de-map:
-  mouse_test:
-    libs: ["lib001", "lib002", "lib003", "lib004"]
-    ref_name: mm10_chr19
+  uhrr_vs_hbrr:
+    libs: ["SRR896663", "SRR896679", "SRR896695", "SRR896743", "SRR896759", "SRR896775"]
+    ref_name: GRCh38_chr22_slice
     align_method: ["star", "salmon"]
     design: "~ group"
-    contrast: ["group", "exp", "ctrl"]
-    tools: ["deseq2", "edger", "limma"]
-    orgdb: "org.Mm.eg.db"
-  human_test:
-    libs: ["lib005", "lib006", "lib007", "lib008"]
-    ref_name: hg38_chr22
-    align_method: ["star", "salmon"]
-    design: "~ group"
-    contrast: ["group", "tumor", "normal"]
+    contrast: ["group", "UHRR", "HBRR"]
     tools: ["deseq2", "edger", "limma"]
     orgdb: "org.Hs.eg.db"

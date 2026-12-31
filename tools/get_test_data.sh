@@ -4,176 +4,221 @@ set -euo pipefail
 # tools/get_test_data.sh
 # Tangled from rna-seq.org. Edit the org file, not this file.
 #
-# Generate or download test data for the RNA-seq biopipe module.
-# Creates synthetic FASTQ files and minimal reference FASTA/GTF stubs
-# for pipeline DAG validation and CI testing.
+# Write the committed test inputs under tests/full/inputs: a slice of human
+# chromosome 22 (FASTA and GTF) and, for each run in the provenance manifest,
+# read pairs from the start of the run that align to the slice.
+#
+# Needs on PATH: curl, python3, samtools, STAR, salmon, gffread, and fastq-dump
+# (sra-tools). Network: Ensembl and the Sequence Read Archive.
+
+print_usage() {
+    cat <<'USAGE'
+Usage: tools/get_test_data.sh [-h]
+
+Rebuilds tests/full/inputs from Ensembl release 110 and the runs listed in
+tests/provenance/SRP025982.tsv. The run downloads about 5 GB, one run file at
+a time, to a temporary directory and removes it at exit.
+USAGE
+}
 
 parse_args() {
-    declare -g script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    declare -g repo_dir="$(cd "${script_dir}/.." && pwd)"
+    if [[ "${1:-}" == "-h" || "${1:-}" == "--help" ]]; then
+        print_usage
+        exit 0
+    fi
+    if [[ $# -gt 0 ]]; then
+        print_usage >&2
+        exit 2
+    fi
+
+    declare -g script_dir repo_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    repo_dir="$(cd "${script_dir}/.." && pwd)"
     declare -g out_dir="${repo_dir}/tests/full/inputs"
+    declare -g manifest="${repo_dir}/tests/provenance/SRP025982.tsv"
 
-    declare -g nreads=1000
+    # Slice of GRCh38 chromosome 22, 1-based and inclusive.
+    declare -g chrom=22
+    declare -g slice_start=36000001
+    declare -g slice_end=41000000
+    declare -g contig="22_${slice_start}_${slice_end}"
+    declare -g ref_stem="GRCh38_chr22_slice"
 
-    # Mouse refs
-    declare -g mm_fa_url="https://hgdownload.soe.ucsc.edu/goldenPath/mm10/chromosomes/chr19.fa.gz"
-    declare -g mm_gtf_url="https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_mouse/release_M25/gencode.vM25.annotation.gtf.gz"
-    declare -g out_mm_fa="${out_dir}/mm10_chr19.fa.gz"
-    declare -g out_mm_gtf="${out_dir}/mm10_chr19.gtf.gz"
+    declare -g ensembl="https://ftp.ensembl.org/pub/release-110"
+    declare -g fa_url="${ensembl}/fasta/homo_sapiens/dna/Homo_sapiens.GRCh38.dna.chromosome.${chrom}.fa.gz"
+    declare -g gtf_url="${ensembl}/gtf/homo_sapiens/Homo_sapiens.GRCh38.110.chr.gtf.gz"
 
-    # Human refs
-    declare -g hs_fa_url="https://hgdownload.soe.ucsc.edu/goldenPath/hg38/chromosomes/chr22.fa.gz"
-    declare -g hs_gtf_url="https://ftp.ebi.ac.uk/pub/databases/gencode/Gencode_human/release_38/gencode.v38.annotation.gtf.gz"
-    declare -g out_hs_fa="${out_dir}/hg38_chr22.fa.gz"
-    declare -g out_hs_gtf="${out_dir}/hg38_chr22.gtf.gz"
+    # Public mirror of the Sequence Read Archive run files.
+    declare -g sra_url="https://sra-pub-run-odp.s3.amazonaws.com/sra"
 
-    # Library naming
-    declare -g ALL_LIBS=( lib001 lib002 lib003 lib004 lib005 lib006 lib007 lib008 )
+    # Read pairs read from the start of each run, read pairs kept per run,
+    # and threads for STAR and Salmon.
+    declare -g max_spots=3000000
+    declare -g max_pairs=20000
+    declare -g threads=4
+
+    declare -g out_fa="${out_dir}/${ref_stem}.fa.gz"
+    declare -g out_gtf="${out_dir}/${ref_stem}.gtf.gz"
 }
 
-clean_inputs_dir() {
-    echo "[get_test_data] Cleaning output directory: ${out_dir}"
-    rm -rf "${out_dir}"
-    mkdir -p "${out_dir}"
-}
-
-ensure_gitignore() {
-    local gi="${repo_dir}/.gitignore"
-    if ! grep -q "tests/full/\*" "$gi" 2>/dev/null; then
-        echo "" >> "$gi"
-        echo "# --- test data (auto-managed by get_test_data.sh) ---" >> "$gi"
-        echo "tests/full/*" >> "$gi"
-        echo "!tests/full/inputs/" >> "$gi"
-        echo "!tests/full/inputs/**" >> "$gi"
-    fi
-}
-
-generate_synthetic_fastqs() {
-    echo "[get_test_data] Generating synthetic paired-end FASTQs (${nreads} reads each)"
-    for lib in "${ALL_LIBS[@]}"; do
-        for read in R1 R2; do
-            python3 -c "
-import random; random.seed(hash('${lib}_${read}'))
-bases='ACGT'
-for i in range(${nreads}):
-    seq=''.join(random.choice(bases) for _ in range(100))
-    qual='I'*100
-    print(f'@${lib}_${read}_{i}/1')
-    print(seq)
-    print('+')
-    print(qual)
-" | gzip > "${out_dir}/${lib}_${read}.fastq.gz"
-        done
-        echo "  Created ${lib}_R1.fastq.gz and ${lib}_R2.fastq.gz"
-    done
-}
-
-generate_synthetic_refs() {
-    echo "[get_test_data] Generating minimal synthetic reference FASTA and GTF stubs"
-
-    # Mouse chr19 minimal FASTA
-    python3 -c "
-import random; random.seed(19)
-bases='ACGT'
-seq = ''.join(random.choice(bases) for _ in range(10000))
-print('>chr19')
-for i in range(0, len(seq), 80):
-    print(seq[i:i+80])
-" | gzip > "${out_mm_fa}"
-
-    # Mouse chr19 minimal GTF (a few synthetic genes)
-    cat <<'MGTF' | gzip > "${out_mm_gtf}"
-chr19	synthetic	gene	1000	2000	.	+	.	gene_id "ENSMUSG00000001"; gene_name "TestGene1";
-chr19	synthetic	transcript	1000	2000	.	+	.	gene_id "ENSMUSG00000001"; transcript_id "ENSMUST00000001"; gene_name "TestGene1";
-chr19	synthetic	exon	1000	1500	.	+	.	gene_id "ENSMUSG00000001"; transcript_id "ENSMUST00000001"; gene_name "TestGene1";
-chr19	synthetic	exon	1600	2000	.	+	.	gene_id "ENSMUSG00000001"; transcript_id "ENSMUST00000001"; gene_name "TestGene1";
-chr19	synthetic	gene	3000	5000	.	-	.	gene_id "ENSMUSG00000002"; gene_name "TestGene2";
-chr19	synthetic	transcript	3000	5000	.	-	.	gene_id "ENSMUSG00000002"; transcript_id "ENSMUST00000002"; gene_name "TestGene2";
-chr19	synthetic	exon	3000	3800	.	-	.	gene_id "ENSMUSG00000002"; transcript_id "ENSMUST00000002"; gene_name "TestGene2";
-chr19	synthetic	exon	4200	5000	.	-	.	gene_id "ENSMUSG00000002"; transcript_id "ENSMUST00000002"; gene_name "TestGene2";
-chr19	synthetic	gene	6000	8000	.	+	.	gene_id "ENSMUSG00000003"; gene_name "TestGene3";
-chr19	synthetic	transcript	6000	8000	.	+	.	gene_id "ENSMUSG00000003"; transcript_id "ENSMUST00000003"; gene_name "TestGene3";
-chr19	synthetic	exon	6000	7000	.	+	.	gene_id "ENSMUSG00000003"; transcript_id "ENSMUST00000003"; gene_name "TestGene3";
-chr19	synthetic	exon	7500	8000	.	+	.	gene_id "ENSMUSG00000003"; transcript_id "ENSMUST00000003"; gene_name "TestGene3";
-MGTF
-
-    # Human chr22 minimal FASTA
-    python3 -c "
-import random; random.seed(22)
-bases='ACGT'
-seq = ''.join(random.choice(bases) for _ in range(10000))
-print('>chr22')
-for i in range(0, len(seq), 80):
-    print(seq[i:i+80])
-" | gzip > "${out_hs_fa}"
-
-    # Human chr22 minimal GTF
-    cat <<'HGTF' | gzip > "${out_hs_gtf}"
-chr22	synthetic	gene	1000	2000	.	+	.	gene_id "ENSG00000001"; gene_name "TestGeneA";
-chr22	synthetic	transcript	1000	2000	.	+	.	gene_id "ENSG00000001"; transcript_id "ENST00000001"; gene_name "TestGeneA";
-chr22	synthetic	exon	1000	1500	.	+	.	gene_id "ENSG00000001"; transcript_id "ENST00000001"; gene_name "TestGeneA";
-chr22	synthetic	exon	1600	2000	.	+	.	gene_id "ENSG00000001"; transcript_id "ENST00000001"; gene_name "TestGeneA";
-chr22	synthetic	gene	3000	5000	.	-	.	gene_id "ENSG00000002"; gene_name "TestGeneB";
-chr22	synthetic	transcript	3000	5000	.	-	.	gene_id "ENSG00000002"; transcript_id "ENST00000002"; gene_name "TestGeneB";
-chr22	synthetic	exon	3000	3800	.	-	.	gene_id "ENSG00000002"; transcript_id "ENST00000002"; gene_name "TestGeneB";
-chr22	synthetic	exon	4200	5000	.	-	.	gene_id "ENSG00000002"; transcript_id "ENST00000002"; gene_name "TestGeneB";
-chr22	synthetic	gene	6000	8000	.	+	.	gene_id "ENSG00000003"; gene_name "TestGeneC";
-chr22	synthetic	transcript	6000	8000	.	+	.	gene_id "ENSG00000003"; transcript_id "ENST00000003"; gene_name "TestGeneC";
-chr22	synthetic	exon	6000	7000	.	+	.	gene_id "ENSG00000003"; transcript_id "ENST00000003"; gene_name "TestGeneC";
-chr22	synthetic	exon	7500	8000	.	+	.	gene_id "ENSG00000003"; transcript_id "ENST00000003"; gene_name "TestGeneC";
-HGTF
-
-    echo "  Created mm10_chr19.fa.gz, mm10_chr19.gtf.gz"
-    echo "  Created hg38_chr22.fa.gz, hg38_chr22.gtf.gz"
-}
-
-fetch_refs() {
-    # Try to download real refs; fall back to synthetic
-    echo "[get_test_data] Attempting to download reference files..."
-    if command -v curl &>/dev/null; then
-        curl -sLf "${mm_fa_url}" -o "${out_mm_fa}" 2>/dev/null && \
-            echo "  Downloaded mm10 chr19 FASTA" || \
-            echo "  Download failed, using synthetic refs"
-    fi
-    # If download failed or produced empty file, use synthetic
-    if [[ ! -s "${out_mm_fa}" ]]; then
-        generate_synthetic_refs
-    fi
-}
-
-validate_outputs() {
-    echo "[get_test_data] Validating outputs..."
-    local ok=true
-    for lib in "${ALL_LIBS[@]}"; do
-        for read in R1 R2; do
-            if [[ ! -s "${out_dir}/${lib}_${read}.fastq.gz" ]]; then
-                echo "  MISSING: ${lib}_${read}.fastq.gz"
-                ok=false
-            fi
-        done
-    done
-    for ref in "${out_mm_fa}" "${out_mm_gtf}" "${out_hs_fa}" "${out_hs_gtf}"; do
-        if [[ ! -s "$ref" ]]; then
-            echo "  MISSING: $ref"
-            ok=false
+check_tools() {
+    local tool missing=0
+    for tool in curl python3 samtools STAR salmon gffread fastq-dump; do
+        if ! command -v "$tool" >/dev/null 2>&1; then
+            echo "[get_test_data] ERROR: ${tool} is not on PATH" >&2
+            missing=1
         fi
     done
-    if $ok; then
-        echo "[get_test_data] All outputs validated successfully"
-    else
-        echo "[get_test_data] ERROR: Some outputs are missing"
+    if [[ ! -s "$manifest" ]]; then
+        echo "[get_test_data] ERROR: manifest not found: ${manifest}" >&2
+        missing=1
+    fi
+    [[ $missing -eq 0 ]] || exit 1
+}
+
+read_runs() {
+    declare -g -a RUNS
+    mapfile -t RUNS < <(awk -F'\t' 'NR > 1 && $1 != "" {print $1}' "$manifest")
+    if [[ ${#RUNS[@]} -eq 0 ]]; then
+        echo "[get_test_data] ERROR: no run in ${manifest}" >&2
         exit 1
     fi
 }
 
+make_work_dir() {
+    declare -g work_dir
+    work_dir="$(mktemp -d)"
+    trap 'rm -rf "$work_dir"' EXIT
+}
+
+fetch_ref_slice() {
+    echo "[get_test_data] Reference slice ${chrom}:${slice_start}-${slice_end}" >&2
+    curl -sSLf "$fa_url" -o "${work_dir}/chrom.fa.gz"
+    gunzip -c "${work_dir}/chrom.fa.gz" > "${work_dir}/chrom.fa"
+    samtools faidx "${work_dir}/chrom.fa" "${chrom}:${slice_start}-${slice_end}" \
+        | sed "1s/.*/>${contig}/" > "${work_dir}/slice.fa"
+
+    # Keep the genes that lie wholly inside the slice, and shift their
+    # coordinates to the slice.
+    curl -sSLf "$gtf_url" -o "${work_dir}/all.gtf.gz"
+    gunzip -c "${work_dir}/all.gtf.gz" \
+        | awk -F'\t' -v OFS='\t' -v c="$chrom" -v s="$slice_start" -v e="$slice_end" -v name="$contig" '
+            /^#/ || $1 != c { next }
+            { match($9, /gene_id "[^"]+"/); gene = substr($9, RSTART, RLENGTH) }
+            $3 == "gene" { inside[gene] = ($4 >= s && $5 <= e) }
+            inside[gene] { $1 = name; $4 = $4 - s + 1; $5 = $5 - s + 1; print }
+        ' > "${work_dir}/slice.gtf"
+
+    gzip -n -c "${work_dir}/slice.fa" > "$out_fa"
+    gzip -n -c "${work_dir}/slice.gtf" > "$out_gtf"
+}
+
+build_indexes() {
+    echo "[get_test_data] STAR and Salmon indexes of the slice" >&2
+    mkdir -p "${work_dir}/star"
+    STAR --runMode genomeGenerate \
+        --genomeDir "${work_dir}/star" \
+        --genomeFastaFiles "${work_dir}/slice.fa" \
+        --sjdbGTFfile "${work_dir}/slice.gtf" \
+        --genomeSAindexNbases 10 \
+        --outFileNamePrefix "${work_dir}/star_index." \
+        --runThreadN "$threads" >&2
+    gffread -w "${work_dir}/transcripts.fa" -g "${work_dir}/slice.fa" "${work_dir}/slice.gtf"
+    salmon index -t "${work_dir}/transcripts.fa" -i "${work_dir}/salmon" -p "$threads" >&2
+}
+
+# Write the read pairs of in1 and in2 whose name is in the names file, in
+# input order, and stop after max_pairs pairs (0 = no limit). The records are
+# copied whole, with their full length and base qualities.
+filter_pairs() {
+    python3 - "$@" <<'PY'
+import sys
+
+names_path, max_pairs, in1, in2, out1, out2 = sys.argv[1:]
+max_pairs = int(max_pairs)
+with open(names_path) as fh:
+    names = {line.rstrip("\n") for line in fh}
+kept = 0
+with open(in1) as r1, open(in2) as r2, open(out1, "w") as w1, open(out2, "w") as w2:
+    while max_pairs == 0 or kept < max_pairs:
+        rec1 = [r1.readline() for _ in range(4)]
+        rec2 = [r2.readline() for _ in range(4)]
+        if not rec1[0]:
+            break
+        if rec1[0][1:].split()[0] in names:
+            w1.writelines(rec1)
+            w2.writelines(rec2)
+            kept += 1
+print(f"kept {kept} read pairs", file=sys.stderr)
+PY
+}
+
+# From the first max_spots read pairs of a run, keep the first max_pairs
+# pairs, in run order, that STAR aligns to the slice as a uniquely mapped
+# proper pair. STAR is slow on reads from outside a small reference, so Salmon
+# first selects the pairs that map to a transcript of the slice, and STAR
+# aligns only those.
+fetch_run() {
+    local run=$1
+    local run_dir="${work_dir}/${run}"
+    echo "[get_test_data] ${run}" >&2
+    mkdir -p "$run_dir"
+    curl -sSLf "${sra_url}/${run}/${run}" -o "${run_dir}/${run}.sra"
+    fastq-dump --split-files -X "$max_spots" -O "$run_dir" "${run_dir}/${run}.sra" >&2
+
+    salmon quant -i "${work_dir}/salmon" -l A \
+        -1 "${run_dir}/${run}_1.fastq" -2 "${run_dir}/${run}_2.fastq" \
+        --validateMappings -p "$threads" \
+        -o "${run_dir}/salmon" --writeMappings="${run_dir}/salmon.sam" >&2
+    grep -v '^@' "${run_dir}/salmon.sam" | cut -f 1 | sort -u > "${run_dir}/salmon_names.txt"
+    filter_pairs "${run_dir}/salmon_names.txt" 0 \
+        "${run_dir}/${run}_1.fastq" "${run_dir}/${run}_2.fastq" \
+        "${run_dir}/salmon_1.fastq" "${run_dir}/salmon_2.fastq"
+
+    STAR --runMode alignReads \
+        --genomeDir "${work_dir}/star" \
+        --readFilesIn "${run_dir}/salmon_1.fastq" "${run_dir}/salmon_2.fastq" \
+        --outSAMtype BAM Unsorted \
+        --outFileNamePrefix "${run_dir}/star." \
+        --runThreadN "$threads" >&2
+    samtools view -f 0x42 -F 0x900 -q 255 "${run_dir}/star.Aligned.out.bam" \
+        | cut -f 1 > "${run_dir}/star_names.txt"
+    filter_pairs "${run_dir}/star_names.txt" "$max_pairs" \
+        "${run_dir}/salmon_1.fastq" "${run_dir}/salmon_2.fastq" \
+        "${run_dir}/kept_1.fastq" "${run_dir}/kept_2.fastq"
+
+    gzip -n -c "${run_dir}/kept_1.fastq" > "${out_dir}/${run}_1.fastq.gz"
+    gzip -n -c "${run_dir}/kept_2.fastq" > "${out_dir}/${run}_2.fastq.gz"
+    rm -rf "$run_dir"
+}
+
+validate_outputs() {
+    local run f ok=1
+    for f in "$out_fa" "$out_gtf"; do
+        [[ -s "$f" ]] || { echo "[get_test_data] MISSING: ${f}" >&2; ok=0; }
+    done
+    for run in "${RUNS[@]}"; do
+        for f in "${out_dir}/${run}_1.fastq.gz" "${out_dir}/${run}_2.fastq.gz"; do
+            [[ -s "$f" ]] || { echo "[get_test_data] MISSING: ${f}" >&2; ok=0; }
+        done
+    done
+    [[ $ok -eq 1 ]] || exit 1
+    echo "[get_test_data] Wrote ${#RUNS[@]} libraries and the reference slice to ${out_dir}" >&2
+}
+
 main() {
     parse_args "$@"
-    clean_inputs_dir
-    ensure_gitignore
-    generate_synthetic_refs
-    generate_synthetic_fastqs
+    check_tools
+    read_runs
+    make_work_dir
+    mkdir -p "$out_dir"
+    fetch_ref_slice
+    build_indexes
+    local run
+    for run in "${RUNS[@]}"; do
+        fetch_run "$run"
+    done
     validate_outputs
-    echo "[get_test_data] Done"
 }
 
 main "$@"

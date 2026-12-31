@@ -3,7 +3,7 @@
 
 This repository holds a [Snakemake](https://snakemake.readthedocs.io) workflow for bulk RNA sequencing of paired-end libraries, from FASTQ files to differential expression and functional enrichment. The workflow trims reads with fastp and checks them with FastQC. It counts reads per gene by STAR alignment with featureCounts and by Salmon quantification with tximport, and the config names the methods to run for an experiment. The workflow tests differential expression with DESeq2, edgeR, and limma-voom, and it tests the genes a tool calls significant for Gene Ontology and KEGG enrichment with clusterProfiler. It reports alignment quality with RSeQC, Qualimap, and MultiQC, and it plots a principal component analysis of an experiment's count matrix.  
 
-The workflow has not completed a run. The committed test inputs are random sequences, and their reads do not align to the test references, so a run on them stops at featureCounts and at Salmon quantification.  
+The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 22 (see Test data provenance in [rna-seq.org](rna-seq.org)).  
 
 
 # Key files
@@ -36,6 +36,7 @@ The workflow has not completed a run. The committed test inputs are random seque
 # Change log
 
 -   Development since last tag  
+    -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The test inputs are public human RNA-seq reads (SEQC, SRA study SRP025982) that align to 5 Mb of GRCh38 chromosome 22, in place of random sequences. The test config has one experiment of six libraries, three of the Universal Human Reference RNA and three of the Human Brain Reference RNA. `tools/get_test_data.sh` downloads the runs and the reference and writes the same inputs on each run.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> Each rule declares a concurrency cost, and the new config key `available-concurrency` sets the budget of a run. A config written before this change needs the key. No rule computes a different result.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The comment at the top of the module names each variable the wrapper must define, and a unit test compares that list with the variables the rules use.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The module reads no config. The wrapper passes the reference genomes to it as `RNASEQ_REFS`. No rule computes a different result.
@@ -49,6 +50,6 @@ The workflow has not completed a run. The committed test inputs are random seque
 -   The committed files are complete and runnable without Emacs. `rna-seq.org` is their source of truth, and the workflows, scripts, configs, environment files, and tests are tangled from it. The next tangle overwrites a change made in a tangled file, so contributors without Emacs should send changes as a patch and say which file they touched.
 -   With Snakemake 7.32.4 installed, `snakemake -n` from the repository root plans the run on the test inputs, and `snakemake --use-conda` builds the three environments in `envs/` before it runs.
 -   The unit tests run with `python -m pytest -q tests/unit` in an environment with pytest, PyYAML, and jsonschema.
--   `tools/get_test_data.sh` writes the test inputs again and replaces the committed ones.
+-   `tools/get_test_data.sh` downloads the public runs and the reference again and replaces the committed test inputs. It needs the SRA Toolkit, STAR, Salmon, gffread, and samtools, and it takes about 25 minutes.
 -   `tools/shell/org_update.sh` tangles, exports README.md, and runs the git workflow. It depends on the maintainer's Emacs setup.
 
