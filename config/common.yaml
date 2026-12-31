@@ -27,3 +27,5 @@ de-map:
     contrast: ["group", "TEST_LEVEL", "REFERENCE_LEVEL"]
     tools: ["deseq2", "edger", "limma"]
     orgdb: "org.Hs.eg.db"
+    gene_id_type: "ENSEMBL"
+    kegg_organism: "hsa"

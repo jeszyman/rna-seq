@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The enrichment script stops when a lookup fails, where it wrote a "No significant" table before. The new required keys =gene_id_type= and =kegg_organism= of each experiment replace the fixed Ensembl id type and the choice between human and mouse. A test that finds no significant term writes a table with column names and no rows, in place of a one-line message. Enrichment jobs no longer share the clusterProfiler download cache.
   - [2026-12-31 Thu] The edgeR and limma-voom scripts stop with a message when the design has no coefficient for the contrast, as when the reference level is not the first level of the factor. The limma-voom script tested all coefficients in that case before, and wrote the result under the name of the contrast.
   - [2026-12-31 Thu] The merged featureCounts matrix and the tximport object name each library by its id in the config. A pattern on the file path named them before, which failed for an id that holds a dot or, in the tximport object, does not start with "lib". The merge is the script =scripts/rnaseq_merge_featurecounts.py=, run in the alignment environment.
   - [2026-12-31 Thu] The test inputs hold 10,000 read pairs per library, and a pair spans at most 100 kb of the reference. RSeQC gene body coverage takes 10 to 20 seconds per test library, where it did not finish in 10 minutes before.
@@ -628,6 +629,8 @@ de-map:
     contrast: ["group", "TEST_LEVEL", "REFERENCE_LEVEL"]
     tools: ["deseq2", "edger", "limma"]
     orgdb: "org.Hs.eg.db"
+    gene_id_type: "ENSEMBL"
+    kegg_organism: "hsa"
 #+end_src
 *** config.schema.yaml
 :PROPERTIES:
@@ -695,7 +698,7 @@ properties:
     minProperties: 1
     additionalProperties:
       type: object
-      required: [libs, ref_name, align_method, design, contrast, tools, orgdb]
+      required: [libs, ref_name, align_method, design, contrast, tools, orgdb, gene_id_type, kegg_organism]
       properties:
         libs:
           type: array
@@ -729,6 +732,12 @@ properties:
         orgdb:
           type: string
           description: Bioconductor OrgDb package name
+        gene_id_type:
+          type: string
+          description: OrgDb key type of the gene ids in the GTF file, for example ENSEMBL
+        kegg_organism:
+          type: string
+          description: KEGG organism code, for example hsa or mmu
 #+end_src
 ** RNA-seq processing
 :PROPERTIES:
@@ -765,7 +774,7 @@ The module takes paired-end FASTQ files to gene-level counts by two routes, STAR
 #   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
 #   RNASEQ_LIBRARY_IDS  library ids to process
 #   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
-#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb"}
+#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb", "gene_id_type", "kegg_organism"}
 #
 # The wrapper must also provide the raw reads of every library as
 # {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
@@ -2013,7 +2022,7 @@ dev.off()
 :header-args:R: :tangle ./scripts/rnaseq_enrichment.R
 :END:
 
-For the genes of one results table with an adjusted p-value below 0.05, clusterProfiler tests over-representation in Gene Ontology biological process terms and in KEGG pathways.
+For the genes of one results table with an adjusted p-value below 0.05, clusterProfiler tests over-representation in Gene Ontology biological process terms and in KEGG pathways. clusterProfiler reads the pathways from the KEGG web service, so the job needs network access. A KEGG request with no answer stops the job. Significant genes that are not ids of the configured type in the OrgDb also stop it. A test that finds no significant term writes a table with column names and no rows.
 
 #+begin_src snakemake
 # ==============================================================================
@@ -2032,6 +2041,8 @@ rule rnaseq_enrichment:
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_enrichment.R",
         orgdb  = lambda wc: de_map[wc.experiment]["orgdb"],
+        gene_id_type  = lambda wc: de_map[wc.experiment]["gene_id_type"],
+        kegg_organism = lambda wc: de_map[wc.experiment]["kegg_organism"],
     resources:
         concurrency = 10,
     threads: 1
@@ -2047,9 +2058,16 @@ rule rnaseq_enrichment:
 
         mkdir -p "$(dirname "{output.go_tsv}")"
 
+        # clusterProfiler downloads its KEGG category file into the R user data
+        # directory, and jobs that share the directory can read a half-written file.
+        export R_USER_DATA_DIR="$(mktemp -d)"
+        trap 'rm -rf "$R_USER_DATA_DIR"' EXIT
+
         Rscript {params.script} \
           --de-results "{input.de_results}" \
           --orgdb "{params.orgdb}" \
+          --gene-id-type "{params.gene_id_type}" \
+          --kegg-organism "{params.kegg_organism}" \
           --out-go-tsv "{output.go_tsv}" \
           --out-go-plot "{output.go_plot}" \
           --out-kegg-tsv "{output.kegg_tsv}" \
@@ -2065,9 +2083,13 @@ library(argparse)
 library(tidyverse)
 library(clusterProfiler)
 
-parser <- ArgumentParser(description = "GO/KEGG/GSEA functional enrichment")
+parser <- ArgumentParser(description = "GO and KEGG over-representation of the significant genes")
 parser$add_argument("--de-results", required = TRUE, help = "DE results TSV (gene, log2FC, padj)")
 parser$add_argument("--orgdb", required = TRUE, help = "OrgDb package name (e.g., org.Mm.eg.db)")
+parser$add_argument("--gene-id-type", required = TRUE,
+                    help = "OrgDb key type of the gene column (e.g., ENSEMBL)")
+parser$add_argument("--kegg-organism", required = TRUE,
+                    help = "KEGG organism code (e.g., hsa, mmu)")
 parser$add_argument("--out-go-tsv", required = TRUE)
 parser$add_argument("--out-go-plot", required = TRUE)
 parser$add_argument("--out-kegg-tsv", required = TRUE)
@@ -2078,56 +2100,65 @@ library(args$orgdb, character.only = TRUE)
 
 de <- read_tsv(args$de_results, show_col_types = FALSE)
 
-# Significant genes for ORA
-sig_genes <- de %>% filter(padj < 0.05) %>% pull(gene)
+# Significant genes for the over-representation tests
+sig_genes <- de %>% filter(padj < 0.05) %>% pull(gene) %>% as.character()
 
-# All genes ranked by log2FC for GSEA
-gene_list <- de$log2FoldChange
-names(gene_list) <- de$gene
-gene_list <- sort(gene_list, decreasing = TRUE)
+# A lookup that fails stops the script. Significant genes that the OrgDb does
+# not know are a failed lookup, not an empty result.
+orgdb <- get(args$orgdb)
+if (!args$gene_id_type %in% keytypes(orgdb)) {
+  stop(args$gene_id_type, " is not a key type of ", args$orgdb)
+}
+if (length(sig_genes) > 0 && !any(sig_genes %in% keys(orgdb, keytype = args$gene_id_type))) {
+  stop("none of the ", length(sig_genes), " significant genes is an id of type ",
+       args$gene_id_type, " in ", args$orgdb, " (first gene: ", sig_genes[1], ")")
+}
+
+# Write one result. A test that found no term writes the column names with no
+# rows, and its plot says so.
+empty_result <- tibble(ID = character(), Description = character(), GeneRatio = character(),
+                       BgRatio = character(), pvalue = double(), p.adjust = double(),
+                       qvalue = double(), geneID = character(), Count = integer())
+write_result <- function(res, tsv, plot_path, draw, label) {
+  res_df <- if (is.null(res)) empty_result else as.data.frame(res)
+  readr::write_tsv(res_df, tsv)
+  pdf(plot_path)
+  if (nrow(res_df) > 0) {
+    print(draw(res))
+  } else {
+    plot.new()
+    text(0.5, 0.5, label)
+  }
+  dev.off()
+}
 
 # GO over-representation analysis
-go_res <- tryCatch(
-  enrichGO(gene = sig_genes, OrgDb = args$orgdb,
-           keyType = "ENSEMBL", ont = "BP",
-           pAdjustMethod = "BH", pvalueCutoff = 0.05),
-  error = function(e) NULL
-)
-
-if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
-  write_tsv(as.data.frame(go_res), args$out_go_tsv)
-  pdf(args$out_go_plot)
-  print(dotplot(go_res, showCategory = 20, title = "GO Biological Process"))
-  dev.off()
-} else {
-  write_tsv(tibble(message = "No significant GO terms found"), args$out_go_tsv)
-  pdf(args$out_go_plot)
-  plot.new()
-  text(0.5, 0.5, "No significant GO terms")
-  dev.off()
+go_res <- NULL
+if (length(sig_genes) > 0) {
+  go_res <- enrichGO(gene = sig_genes, OrgDb = args$orgdb,
+                     keyType = args$gene_id_type, ont = "BP",
+                     pAdjustMethod = "BH", pvalueCutoff = 0.05)
 }
+write_result(go_res, args$out_go_tsv, args$out_go_plot,
+             function(res) dotplot(res, showCategory = 20, title = "GO Biological Process"),
+             "No significant GO terms")
 
-# KEGG (requires ENTREZ IDs)
-kegg_res <- tryCatch({
-  entrez_map <- bitr(sig_genes, fromType = "ENSEMBL", toType = "ENTREZID",
-                     OrgDb = args$orgdb)
-  enrichKEGG(gene = entrez_map$ENTREZID,
-             organism = ifelse(grepl("Mm", args$orgdb), "mmu", "hsa"),
-             pvalueCutoff = 0.05)
-}, error = function(e) NULL)
-
-if (!is.null(kegg_res) && nrow(as.data.frame(kegg_res)) > 0) {
-  write_tsv(as.data.frame(kegg_res), args$out_kegg_tsv)
-  pdf(args$out_kegg_plot)
-  print(barplot(kegg_res, showCategory = 20, title = "KEGG Pathways"))
-  dev.off()
-} else {
-  write_tsv(tibble(message = "No significant KEGG pathways found"), args$out_kegg_tsv)
-  pdf(args$out_kegg_plot)
-  plot.new()
-  text(0.5, 0.5, "No significant KEGG pathways")
-  dev.off()
+# KEGG over-representation analysis. KEGG takes Entrez gene ids, and
+# clusterProfiler reads the pathways from the KEGG web service.
+kegg_res <- NULL
+if (length(sig_genes) > 0) {
+  if (args$gene_id_type == "ENTREZID") {
+    entrez_ids <- sig_genes
+  } else {
+    entrez_ids <- bitr(sig_genes, fromType = args$gene_id_type, toType = "ENTREZID",
+                       OrgDb = args$orgdb)$ENTREZID
+  }
+  kegg_res <- enrichKEGG(gene = entrez_ids, organism = args$kegg_organism,
+                         pvalueCutoff = 0.05)
 }
+write_result(kegg_res, args$out_kegg_tsv, args$out_kegg_plot,
+             function(res) barplot(res, showCategory = 20, title = "KEGG Pathways"),
+             "No significant KEGG pathways")
 #+end_src
 *** Shared R functions
 :PROPERTIES:
@@ -2266,6 +2297,8 @@ de-map:
     contrast: ["group", "UHRR", "HBRR"]
     tools: ["deseq2", "edger", "limma"]
     orgdb: "org.Hs.eg.db"
+    gene_id_type: "ENSEMBL"
+    kegg_organism: "hsa"
 #+end_src
 *** Test snakefile
 :PROPERTIES:
@@ -2510,13 +2543,28 @@ def break_short_contrast(cfg):
     cfg["de-map"]["uhrr_vs_hbrr"]["contrast"] = ["group", "UHRR"]
 
 
+def break_no_gene_id_type(cfg):
+    del cfg["de-map"]["uhrr_vs_hbrr"]["gene_id_type"]
+
+
+def break_no_kegg_organism(cfg):
+    del cfg["de-map"]["uhrr_vs_hbrr"]["kegg_organism"]
+
+
 def break_no_concurrency_budget(cfg):
     del cfg["available-concurrency"]
 
 
 @pytest.mark.parametrize(
     "breaker",
-    [break_missing_gtf, break_unknown_tool, break_short_contrast, break_no_concurrency_budget],
+    [
+        break_missing_gtf,
+        break_unknown_tool,
+        break_short_contrast,
+        break_no_gene_id_type,
+        break_no_kegg_organism,
+        break_no_concurrency_budget,
+    ],
 )
 def test_broken_config_fails(validator, breaker):
     cfg = copy.deepcopy(load("config/test.yaml"))
@@ -2549,7 +2597,8 @@ def test_module_reads_no_config():
     assert re.findall(r"\bconfig\b|^configfile:", BODY, flags=re.M) == []
 
 
-NAME = re.compile(r"\b(R_[A-Z_]+|D_[A-Z_]+|ENV_[A-Z_]+|RNASEQ_[A-Z_]+|SAMPLE_TSV|de_map)\b")
+# R_USER_DATA_DIR is an environment variable that a rule sets for R.
+NAME = re.compile(r"\b(R_(?!USER_DATA_DIR)[A-Z_]+|D_[A-Z_]+|ENV_[A-Z_]+|RNASEQ_[A-Z_]+|SAMPLE_TSV|de_map)\b")
 USED = set(NAME.findall(BODY))
 LISTED = set(re.findall(r"^#   ([A-Za-z_]+)\s{2,}", HEADER, flags=re.M))
 
@@ -2608,6 +2657,14 @@ def test_qualimap_reads_the_uncompressed_gtf():
     plain = 'f"{D_RNASEQ}/ref/{{ref_name}}.gtf"'
     assert f"gtf = {plain}" in rule_text("rnaseq_gtf_plain").split("output:")[1]
     assert f"gtf = {plain}" in rule_text("rnaseq_qualimap").split("input:")[1].split("log:")[0]
+
+
+def test_enrichment_jobs_do_not_share_a_download_cache():
+    # clusterProfiler keeps its KEGG category file in the R user data directory.
+    # Jobs that started together left a zero-byte file there, and it stayed.
+    shell = rule_text("rnaseq_enrichment").split("shell:")[1]
+    assert 'export R_USER_DATA_DIR="$(mktemp -d)"' in shell.split("Rscript")[0]
+    assert "trap 'rm -rf \"$R_USER_DATA_DIR\"' EXIT" in shell
 
 
 def test_no_rule_runs_python_outside_an_environment():
@@ -2986,6 +3043,74 @@ def test_library_id_with_a_dot_reaches_the_merge_and_tximport(tmp_path):
     done = dry_run("--configfile", str(tmp_path / "config.yaml"))
     assert done.returncode == 0, done.stderr[-2000:]
     assert done.stdout.count("--library-ids SRR896663.1 SRR896679 ") == 2
+#+end_src
+**** Enrichment lookups
+:PROPERTIES:
+:ID:       3335f86c-0c1a-4307-99c8-9bd651b3dcb4
+:header-args:python: :tangle ./tests/unit/test_enrichment.py
+:END:
+
+The enrichment script stops when a lookup fails and writes a table with no rows when no gene is significant. The KEGG test sends its request to a closed port, so no test needs the network.
+
+#+begin_src python
+"""scripts/rnaseq_enrichment.R stops on a failed lookup and writes an empty table for an empty result."""
+import os
+import subprocess
+
+from conftest import REPO, RSCRIPT, needs_r
+
+pytestmark = needs_r
+
+HEADER = "gene\tlog2FoldChange\tpadj\n"
+
+
+def run(tmp_path, rows, gene_id_type="ENSEMBL", env=None):
+    de = tmp_path / "de.tsv"
+    de.write_text(HEADER + "".join(f"{g}\t{lfc}\t{p}\n" for g, lfc, p in rows))
+    outs = {k: tmp_path / k for k in ("go.tsv", "go.pdf", "kegg.tsv", "kegg.pdf")}
+    done = subprocess.run(
+        [RSCRIPT, str(REPO / "scripts" / "rnaseq_enrichment.R"),
+         "--de-results", str(de), "--orgdb", "org.Hs.eg.db",
+         "--gene-id-type", gene_id_type, "--kegg-organism", "hsa",
+         "--out-go-tsv", str(outs["go.tsv"]), "--out-go-plot", str(outs["go.pdf"]),
+         "--out-kegg-tsv", str(outs["kegg.tsv"]), "--out-kegg-plot", str(outs["kegg.pdf"])],
+        capture_output=True, text=True, env={**os.environ, **(env or {})},
+    )
+    return done, outs
+
+
+def test_no_significant_gene_writes_tables_with_no_rows(tmp_path):
+    done, outs = run(tmp_path, [("ENSG00000100345", 0.1, 0.8), ("ENSG00000100106", -0.2, 0.6)])
+    assert done.returncode == 0, done.stderr
+    for name in ("go.tsv", "kegg.tsv"):
+        lines = outs[name].read_text().splitlines()
+        assert len(lines) == 1
+        assert lines[0].split("\t")[:2] == ["ID", "Description"]
+    assert outs["go.pdf"].stat().st_size > 0 and outs["kegg.pdf"].stat().st_size > 0
+
+
+def test_significant_genes_unknown_to_the_orgdb_stop_the_script(tmp_path):
+    # Ensembl ids with a version suffix are not ENSEMBL keys of the OrgDb.
+    done, outs = run(tmp_path, [("ENSG00000100345.22", 3.0, 0.001), ("ENSG00000100106.21", -2.0, 0.002)])
+    assert done.returncode != 0
+    assert "none of the 2 significant genes is an id of type ENSEMBL in org.Hs.eg.db" in done.stderr
+    assert not outs["go.tsv"].exists()
+
+
+def test_unknown_gene_id_type_stops_the_script(tmp_path):
+    done, outs = run(tmp_path, [("ENSG00000100345", 3.0, 0.001)], gene_id_type="ENSEMBLE")
+    assert done.returncode != 0
+    assert "ENSEMBLE is not a key type of org.Hs.eg.db" in done.stderr
+    assert not outs["go.tsv"].exists()
+
+
+def test_kegg_request_with_no_answer_stops_the_script(tmp_path):
+    closed = "http://127.0.0.1:9"
+    env = {name: closed for name in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY")}
+    done, outs = run(tmp_path, [("ENSG00000100345", 3.0, 0.001), ("ENSG00000100106", -2.0, 0.002)], env=env)
+    assert done.returncode != 0
+    assert "rest.kegg.jp" in done.stderr
+    assert not outs["kegg.tsv"].exists()
 #+end_src
 **** Test inputs
 :PROPERTIES:

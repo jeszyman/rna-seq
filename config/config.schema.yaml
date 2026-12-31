@@ -55,7 +55,7 @@ properties:
     minProperties: 1
     additionalProperties:
       type: object
-      required: [libs, ref_name, align_method, design, contrast, tools, orgdb]
+      required: [libs, ref_name, align_method, design, contrast, tools, orgdb, gene_id_type, kegg_organism]
       properties:
         libs:
           type: array
@@ -89,3 +89,9 @@ properties:
         orgdb:
           type: string
           description: Bioconductor OrgDb package name
+        gene_id_type:
+          type: string
+          description: OrgDb key type of the gene ids in the GTF file, for example ENSEMBL
+        kegg_organism:
+          type: string
+          description: KEGG organism code, for example hsa or mmu

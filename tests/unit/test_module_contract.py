@@ -16,8 +16,9 @@ def test_module_reads_no_config():
     assert re.findall(r"\bconfig\b|^configfile:", BODY, flags=re.M) == []
 
 
+# R_USER_DATA_DIR is an environment variable that a rule sets for R.
 NAME = re.compile(
-    r"\b(R_[A-Z_]+|D_[A-Z_]+|ENV_[A-Z_]+|RNASEQ_[A-Z_]+|SAMPLE_TSV|de_map)\b"
+    r"\b(R_(?!USER_DATA_DIR)[A-Z_]+|D_[A-Z_]+|ENV_[A-Z_]+|RNASEQ_[A-Z_]+|SAMPLE_TSV|de_map)\b"
 )
 USED = set(NAME.findall(BODY))
 LISTED = set(re.findall(r"^#   ([A-Za-z_]+)\s{2,}", HEADER, flags=re.M))
@@ -89,6 +90,14 @@ def test_qualimap_reads_the_uncompressed_gtf():
         f"gtf = {plain}"
         in rule_text("rnaseq_qualimap").split("input:")[1].split("log:")[0]
     )
+
+
+def test_enrichment_jobs_do_not_share_a_download_cache():
+    # clusterProfiler keeps its KEGG category file in the R user data directory.
+    # Jobs that started together left a zero-byte file there, and it stayed.
+    shell = rule_text("rnaseq_enrichment").split("shell:")[1]
+    assert 'export R_USER_DATA_DIR="$(mktemp -d)"' in shell.split("Rscript")[0]
+    assert "trap 'rm -rf \"$R_USER_DATA_DIR\"' EXIT" in shell
 
 
 def test_no_rule_runs_python_outside_an_environment():

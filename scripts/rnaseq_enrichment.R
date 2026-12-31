@@ -5,9 +5,13 @@ library(argparse)
 library(tidyverse)
 library(clusterProfiler)
 
-parser <- ArgumentParser(description = "GO/KEGG/GSEA functional enrichment")
+parser <- ArgumentParser(description = "GO and KEGG over-representation of the significant genes")
 parser$add_argument("--de-results", required = TRUE, help = "DE results TSV (gene, log2FC, padj)")
 parser$add_argument("--orgdb", required = TRUE, help = "OrgDb package name (e.g., org.Mm.eg.db)")
+parser$add_argument("--gene-id-type", required = TRUE,
+                    help = "OrgDb key type of the gene column (e.g., ENSEMBL)")
+parser$add_argument("--kegg-organism", required = TRUE,
+                    help = "KEGG organism code (e.g., hsa, mmu)")
 parser$add_argument("--out-go-tsv", required = TRUE)
 parser$add_argument("--out-go-plot", required = TRUE)
 parser$add_argument("--out-kegg-tsv", required = TRUE)
@@ -18,53 +22,62 @@ library(args$orgdb, character.only = TRUE)
 
 de <- read_tsv(args$de_results, show_col_types = FALSE)
 
-# Significant genes for ORA
-sig_genes <- de %>% filter(padj < 0.05) %>% pull(gene)
+# Significant genes for the over-representation tests
+sig_genes <- de %>% filter(padj < 0.05) %>% pull(gene) %>% as.character()
 
-# All genes ranked by log2FC for GSEA
-gene_list <- de$log2FoldChange
-names(gene_list) <- de$gene
-gene_list <- sort(gene_list, decreasing = TRUE)
+# A lookup that fails stops the script. Significant genes that the OrgDb does
+# not know are a failed lookup, not an empty result.
+orgdb <- get(args$orgdb)
+if (!args$gene_id_type %in% keytypes(orgdb)) {
+  stop(args$gene_id_type, " is not a key type of ", args$orgdb)
+}
+if (length(sig_genes) > 0 && !any(sig_genes %in% keys(orgdb, keytype = args$gene_id_type))) {
+  stop("none of the ", length(sig_genes), " significant genes is an id of type ",
+       args$gene_id_type, " in ", args$orgdb, " (first gene: ", sig_genes[1], ")")
+}
+
+# Write one result. A test that found no term writes the column names with no
+# rows, and its plot says so.
+empty_result <- tibble(ID = character(), Description = character(), GeneRatio = character(),
+                       BgRatio = character(), pvalue = double(), p.adjust = double(),
+                       qvalue = double(), geneID = character(), Count = integer())
+write_result <- function(res, tsv, plot_path, draw, label) {
+  res_df <- if (is.null(res)) empty_result else as.data.frame(res)
+  readr::write_tsv(res_df, tsv)
+  pdf(plot_path)
+  if (nrow(res_df) > 0) {
+    print(draw(res))
+  } else {
+    plot.new()
+    text(0.5, 0.5, label)
+  }
+  dev.off()
+}
 
 # GO over-representation analysis
-go_res <- tryCatch(
-  enrichGO(gene = sig_genes, OrgDb = args$orgdb,
-           keyType = "ENSEMBL", ont = "BP",
-           pAdjustMethod = "BH", pvalueCutoff = 0.05),
-  error = function(e) NULL
-)
-
-if (!is.null(go_res) && nrow(as.data.frame(go_res)) > 0) {
-  write_tsv(as.data.frame(go_res), args$out_go_tsv)
-  pdf(args$out_go_plot)
-  print(dotplot(go_res, showCategory = 20, title = "GO Biological Process"))
-  dev.off()
-} else {
-  write_tsv(tibble(message = "No significant GO terms found"), args$out_go_tsv)
-  pdf(args$out_go_plot)
-  plot.new()
-  text(0.5, 0.5, "No significant GO terms")
-  dev.off()
+go_res <- NULL
+if (length(sig_genes) > 0) {
+  go_res <- enrichGO(gene = sig_genes, OrgDb = args$orgdb,
+                     keyType = args$gene_id_type, ont = "BP",
+                     pAdjustMethod = "BH", pvalueCutoff = 0.05)
 }
+write_result(go_res, args$out_go_tsv, args$out_go_plot,
+             function(res) dotplot(res, showCategory = 20, title = "GO Biological Process"),
+             "No significant GO terms")
 
-# KEGG (requires ENTREZ IDs)
-kegg_res <- tryCatch({
-  entrez_map <- bitr(sig_genes, fromType = "ENSEMBL", toType = "ENTREZID",
-                     OrgDb = args$orgdb)
-  enrichKEGG(gene = entrez_map$ENTREZID,
-             organism = ifelse(grepl("Mm", args$orgdb), "mmu", "hsa"),
-             pvalueCutoff = 0.05)
-}, error = function(e) NULL)
-
-if (!is.null(kegg_res) && nrow(as.data.frame(kegg_res)) > 0) {
-  write_tsv(as.data.frame(kegg_res), args$out_kegg_tsv)
-  pdf(args$out_kegg_plot)
-  print(barplot(kegg_res, showCategory = 20, title = "KEGG Pathways"))
-  dev.off()
-} else {
-  write_tsv(tibble(message = "No significant KEGG pathways found"), args$out_kegg_tsv)
-  pdf(args$out_kegg_plot)
-  plot.new()
-  text(0.5, 0.5, "No significant KEGG pathways")
-  dev.off()
+# KEGG over-representation analysis. KEGG takes Entrez gene ids, and
+# clusterProfiler reads the pathways from the KEGG web service.
+kegg_res <- NULL
+if (length(sig_genes) > 0) {
+  if (args$gene_id_type == "ENTREZID") {
+    entrez_ids <- sig_genes
+  } else {
+    entrez_ids <- bitr(sig_genes, fromType = args$gene_id_type, toType = "ENTREZID",
+                       OrgDb = args$orgdb)$ENTREZID
+  }
+  kegg_res <- enrichKEGG(gene = entrez_ids, organism = args$kegg_organism,
+                         pvalueCutoff = 0.05)
 }
+write_result(kegg_res, args$out_kegg_tsv, args$out_kegg_plot,
+             function(res) barplot(res, showCategory = 20, title = "KEGG Pathways"),
+             "No significant KEGG pathways")

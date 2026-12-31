@@ -19,7 +19,7 @@
 #   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
 #   RNASEQ_LIBRARY_IDS  library ids to process
 #   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
-#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb"}
+#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb", "gene_id_type", "kegg_organism"}
 #
 # The wrapper must also provide the raw reads of every library as
 # {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
@@ -685,6 +685,8 @@ rule rnaseq_enrichment:
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_enrichment.R",
         orgdb  = lambda wc: de_map[wc.experiment]["orgdb"],
+        gene_id_type  = lambda wc: de_map[wc.experiment]["gene_id_type"],
+        kegg_organism = lambda wc: de_map[wc.experiment]["kegg_organism"],
     resources:
         concurrency = 10,
     threads: 1
@@ -700,9 +702,16 @@ rule rnaseq_enrichment:
 
         mkdir -p "$(dirname "{output.go_tsv}")"
 
+        # clusterProfiler downloads its KEGG category file into the R user data
+        # directory, and jobs that share the directory can read a half-written file.
+        export R_USER_DATA_DIR="$(mktemp -d)"
+        trap 'rm -rf "$R_USER_DATA_DIR"' EXIT
+
         Rscript {params.script} \
           --de-results "{input.de_results}" \
           --orgdb "{params.orgdb}" \
+          --gene-id-type "{params.gene_id_type}" \
+          --kegg-organism "{params.kegg_organism}" \
           --out-go-tsv "{output.go_tsv}" \
           --out-go-plot "{output.go_plot}" \
           --out-kegg-tsv "{output.kegg_tsv}" \

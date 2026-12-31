@@ -33,3 +33,5 @@ de-map:
     contrast: ["group", "UHRR", "HBRR"]
     tools: ["deseq2", "edger", "limma"]
     orgdb: "org.Hs.eg.db"
+    gene_id_type: "ENSEMBL"
+    kegg_organism: "hsa"
