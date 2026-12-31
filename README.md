@@ -36,6 +36,7 @@ The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 
 # Change log
 
 -   Development since last tag  
+    -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The supported Snakemake version is 9.21.0, pinned with the unit test packages in `envs/rnaseq-conda-env.yaml`. The GitHub check uses that environment, and it runs the unit tests as well as the dry run.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The optional config keys `strandedness`, `threads`, and `qualimap-java-mem` set the strandedness for featureCounts and Qualimap, the threads per rule, and the Qualimap memory. Their defaults are the values the rules held before. The MultiQC job waits for the FastQC, RSeQC, and Qualimap reports, where it waited for fastp alone before.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The Qualimap job ignores the DISPLAY variable, so a run started over ssh with X11 forwarding does not fail when the forwarding ends.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The enrichment script stops when a lookup fails, where it wrote a "No significant" table before. The new required keys `gene_id_type` and `kegg_organism` of each experiment replace the fixed Ensembl id type and the choice between human and mouse. A test that finds no significant term writes a table with column names and no rows, in place of a one-line message. Enrichment jobs no longer share the clusterProfiler download cache.
@@ -56,8 +57,9 @@ The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 
 # Working in this repo
 
 -   The committed files are complete and runnable without Emacs. `rna-seq.org` is their source of truth, and the workflows, scripts, configs, environment files, and tests are tangled from it. The next tangle overwrites a change made in a tangled file, so contributors without Emacs should send changes as a patch and say which file they touched.
--   With Snakemake 7.32.4 installed, `snakemake -n` from the repository root plans the run on the test inputs, and `snakemake --use-conda` builds the three environments in `envs/` before it runs.
--   The unit tests run with `python -m pytest -q tests/unit` in an environment with pytest, PyYAML, and jsonschema.
+-   The supported version is Snakemake 9.21.0. `conda env create -n rnaseq -f envs/rnaseq-conda-env.yaml` installs it with the unit test packages.
+-   In that environment, `snakemake -n` from the repository root plans the run on the test inputs, and `snakemake --use-conda --cores 8` builds the three tool environments in `envs/` and runs it.
+-   The unit tests run with `python -m pytest -q tests/unit` in the same environment. The R tests skip unless Rscript is on the path or named by `RNASEQ_RSCRIPT`, with the packages of [envs/rnaseq-r-conda-env.yaml](envs/rnaseq-r-conda-env.yaml).
 -   `tools/get_test_data.sh` downloads the public runs and the reference again and replaces the committed test inputs. It needs the SRA Toolkit, STAR, Salmon, gffread, and samtools, and it takes about 25 minutes.
 -   `tools/shell/org_update.sh` tangles, exports README.md, and runs the git workflow. It depends on the maintainer's Emacs setup.
 

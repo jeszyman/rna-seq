@@ -4,17 +4,44 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash -el {0}
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: conda-incubator/setup-miniconda@v3
         with:
-          auto-activate-base: true
-      - name: Install snakemake
-        run: conda install -c conda-forge -c bioconda snakemake
+          miniforge-version: latest
+          activate-environment: rnaseq
+          environment-file: envs/rnaseq-conda-env.yaml
       - name: Dry run
-        run: snakemake -s workflows/test.smk --dry-run
-      - name: Full pipeline test
+        run: snakemake -s workflows/test.smk --dry-run --cores 4
+      - name: Build the R environment
+        run: conda env create -q -p "$RUNNER_TEMP/r" -f envs/rnaseq-r-conda-env.yaml
+      - name: Unit tests
+        run: |
+          export RNASEQ_REQUIRE_R=1 RNASEQ_RSCRIPT="$RUNNER_TEMP/r/bin/Rscript"
+          python -m pytest -q -rs tests/unit
+  run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: rnaseq
+          environment-file: envs/rnaseq-conda-env.yaml
+      - name: Build the tool environments
+        run: snakemake -s workflows/test.smk --use-conda --conda-create-envs-only --cores 4
+      - name: Fixture run
         run: snakemake -s workflows/test.smk --use-conda --cores 4
+      - name: Show the rule logs of a failed run
+        if: failure()
+        run: tail -n 30 tests/full/logs/*.log

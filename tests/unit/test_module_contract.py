@@ -75,6 +75,17 @@ def test_environments_hold_the_tools_the_rules_call():
     assert "bioconductor-rtracklayer" in env_packages("envs/rnaseq-r-conda-env.yaml")
 
 
+def test_one_snakemake_version_is_pinned_documented_and_run_in_ci():
+    env = "envs/rnaseq-conda-env.yaml"
+    deps = yaml.safe_load((REPO / env).read_text())["dependencies"]
+    version = dict(d.split("=") for d in deps)["snakemake"]
+    readme = (REPO / "README.md").read_text()
+    assert re.findall(r"Snakemake (\d+\.\d+\.\d+)", readme) == [version]
+    ci = (REPO / ".github" / "workflows" / "test.yaml").read_text()
+    assert f"environment-file: {env}" in ci
+    assert "conda install" not in ci
+
+
 def test_rseqc_bed_is_the_output_of_one_rule():
     bed = 'f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed"'
     assert f"bed = {bed}" in rule_text("rnaseq_rseqc_bed").split("output:")[1]

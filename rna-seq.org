@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The supported Snakemake version is 9.21.0, pinned with the unit test packages in =envs/rnaseq-conda-env.yaml=. The GitHub check uses that environment, and it runs the unit tests as well as the dry run.
   - [2026-12-31 Thu] The optional config keys =strandedness=, =threads=, and =qualimap-java-mem= set the strandedness for featureCounts and Qualimap, the threads per rule, and the Qualimap memory. Their defaults are the values the rules held before. The MultiQC job waits for the FastQC, RSeQC, and Qualimap reports, where it waited for fastp alone before.
   - [2026-12-31 Thu] The Qualimap job ignores the DISPLAY variable, so a run started over ssh with X11 forwarding does not fail when the forwarding ends.
   - [2026-12-31 Thu] The enrichment script stops when a lookup fails, where it wrote a "No significant" table before. The new required keys =gene_id_type= and =kegg_organism= of each experiment replace the fixed Ensembl id type and the choice between human and mouse. A test that finds no significant term writes a table with column names and no rows, in place of a one-line message. Enrichment jobs no longer share the clusterProfiler download cache.
@@ -63,8 +64,9 @@ rna-seq/
 *** Working in this repo
 
 - The committed files are complete and runnable without Emacs. =rna-seq.org= is their source of truth, and the workflows, scripts, configs, environment files, and tests are tangled from it. The next tangle overwrites a change made in a tangled file, so contributors without Emacs should send changes as a patch and say which file they touched.
-- With Snakemake 7.32.4 installed, ~snakemake -n~ from the repository root plans the run on the test inputs, and ~snakemake --use-conda~ builds the three environments in =envs/= before it runs.
-- The unit tests run with ~python -m pytest -q tests/unit~ in an environment with pytest, PyYAML, and jsonschema.
+- The supported version is Snakemake 9.21.0. ~conda env create -n rnaseq -f envs/rnaseq-conda-env.yaml~ installs it with the unit test packages.
+- In that environment, ~snakemake -n~ from the repository root plans the run on the test inputs, and ~snakemake --use-conda --cores 8~ builds the three tool environments in =envs/= and runs it.
+- The unit tests run with ~python -m pytest -q tests/unit~ in the same environment. The R tests skip unless Rscript is on the path or named by =RNASEQ_RSCRIPT=, with the packages of [[file:envs/rnaseq-r-conda-env.yaml][envs/rnaseq-r-conda-env.yaml]].
 - ~tools/get_test_data.sh~ downloads the public runs and the reference again and replaces the committed test inputs. It needs the SRA Toolkit, STAR, Salmon, gffread, and samtools, and it takes about 25 minutes.
 - ~tools/shell/org_update.sh~ tangles, exports README.md, and runs the git workflow. It depends on the maintainer's Emacs setup.
 ** Plans
@@ -431,7 +433,7 @@ jobs:
 :header-args:yaml: :tangle ./.github/workflows/test.yaml
 :END:
 
-On each push and pull request to master, the workflow installs Snakemake, plans the fixture run, and then runs it.
+On each push and pull request to master, the workflow plans the fixture run and runs the unit tests, the R tests included. A maintainer starts the fixture run by hand.
 
 #+begin_src yaml
 name: Pipeline Test
@@ -440,20 +442,47 @@ on:
     branches: [master]
   pull_request:
     branches: [master]
+  workflow_dispatch:
+defaults:
+  run:
+    shell: bash -el {0}
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - uses: conda-incubator/setup-miniconda@v3
         with:
-          auto-activate-base: true
-      - name: Install snakemake
-        run: conda install -c conda-forge -c bioconda snakemake
+          miniforge-version: latest
+          activate-environment: rnaseq
+          environment-file: envs/rnaseq-conda-env.yaml
       - name: Dry run
-        run: snakemake -s workflows/test.smk --dry-run
-      - name: Full pipeline test
+        run: snakemake -s workflows/test.smk --dry-run --cores 4
+      - name: Build the R environment
+        run: conda env create -q -p "$RUNNER_TEMP/r" -f envs/rnaseq-r-conda-env.yaml
+      - name: Unit tests
+        run: |
+          export RNASEQ_REQUIRE_R=1 RNASEQ_RSCRIPT="$RUNNER_TEMP/r/bin/Rscript"
+          python -m pytest -q -rs tests/unit
+  run:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniforge-version: latest
+          activate-environment: rnaseq
+          environment-file: envs/rnaseq-conda-env.yaml
+      - name: Build the tool environments
+        run: snakemake -s workflows/test.smk --use-conda --conda-create-envs-only --cores 4
+      - name: Fixture run
         run: snakemake -s workflows/test.smk --use-conda --cores 4
+      - name: Show the rule logs of a failed run
+        if: failure()
+        run: tail -n 30 tests/full/logs/*.log
 #+end_src
 *** License
 :PROPERTIES:
@@ -526,8 +555,27 @@ rule default:
 :ID:       34766da5-5988-4742-8f36-ab0d2d47d950
 :END:
 
-The pipeline has three environments, and their packages are pinned to exact versions.
+One environment holds Snakemake and the unit test packages, and three hold the tools the rules call. The packages are pinned to exact versions.
 
+*** Snakemake and unit tests
+:PROPERTIES:
+:ID:       36724828-dc6b-4faf-8d09-5d9b4a7425fd
+:header-args:yaml: :tangle ./envs/rnaseq-conda-env.yaml :comments no
+:END:
+
+#+begin_src yaml
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  - jsonschema=4.26.0
+  - numpy=2.3.5
+  - pandas=2.3.3
+  - pytest=9.0.2
+  - python=3.13
+  - pyyaml=6.0.3
+  - snakemake=9.21.0
+#+end_src
 *** Alignment and FASTQ quality control
 :PROPERTIES:
 :ID:       4eefae54-3026-41da-821a-0bdc4b976323
@@ -2737,6 +2785,17 @@ def test_environments_hold_the_tools_the_rules_call():
     qc = env_packages("envs/rnaseq-qc-conda-env.yaml")
     assert {"ucsc-gtftogenepred", "ucsc-genepredtobed", "rseqc", "qualimap"} <= qc
     assert "bioconductor-rtracklayer" in env_packages("envs/rnaseq-r-conda-env.yaml")
+
+
+def test_one_snakemake_version_is_pinned_documented_and_run_in_ci():
+    env = "envs/rnaseq-conda-env.yaml"
+    deps = yaml.safe_load((REPO / env).read_text())["dependencies"]
+    version = dict(d.split("=") for d in deps)["snakemake"]
+    readme = (REPO / "README.md").read_text()
+    assert re.findall(r"Snakemake (\d+\.\d+\.\d+)", readme) == [version]
+    ci = (REPO / ".github" / "workflows" / "test.yaml").read_text()
+    assert f"environment-file: {env}" in ci
+    assert "conda install" not in ci
 
 
 def test_rseqc_bed_is_the_output_of_one_rule():
