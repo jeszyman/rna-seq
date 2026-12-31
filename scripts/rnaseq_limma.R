@@ -6,6 +6,10 @@ library(tidyverse)
 library(edgeR)
 library(limma)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "Differential expression with limma-voom")
 parser$add_argument("--counts", required = TRUE)
 parser$add_argument("--input-type", required = TRUE, choices = c("featurecounts", "tximport"))
@@ -21,10 +25,7 @@ samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 formula <- as.formula(args$design)
 
 if (args$input_type == "featurecounts") {
-  cts <- read.delim(args$counts)
-  count_mat <- as.matrix(cts[, -1])
-  rownames(count_mat) <- cts[[1]]
-  y <- DGEList(counts = count_mat)
+  y <- DGEList(counts = read_count_matrix(args$counts))
 } else {
   txi <- readRDS(args$counts)
   y <- DGEList(counts = txi$counts)
@@ -36,6 +37,7 @@ if (args$input_type == "featurecounts") {
   y <- scaleOffset(y, log(norm_mat))
 }
 
+samples <- match_samples(samples, colnames(y))
 design <- model.matrix(formula, data = samples)
 keep <- filterByExpr(y, design)
 y <- y[keep, , keep.lib.sizes = FALSE]

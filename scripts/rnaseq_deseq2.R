@@ -6,6 +6,10 @@ library(tidyverse)
 library(DESeq2)
 library(tximport)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "Differential expression with DESeq2")
 parser$add_argument("--counts", required = TRUE, help = "Count matrix (TSV or RDS)")
 parser$add_argument("--input-type", required = TRUE, choices = c("featurecounts", "tximport"))
@@ -22,14 +26,14 @@ samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 formula <- as.formula(args$design)
 
 if (args$input_type == "featurecounts") {
-  cts <- read.delim(args$counts)
-  count_mat <- as.matrix(cts[, -1])
-  rownames(count_mat) <- cts[[1]]
+  count_mat <- read_count_matrix(args$counts)
+  samples <- match_samples(samples, colnames(count_mat))
   dds <- DESeqDataSetFromMatrix(countData = count_mat,
                                 colData = samples,
                                 design = formula)
 } else {
   txi <- readRDS(args$counts)
+  samples <- match_samples(samples, colnames(txi$counts))
   dds <- DESeqDataSetFromTximport(txi, colData = samples, design = formula)
 }
 

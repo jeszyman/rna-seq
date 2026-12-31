@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The exploratory script and the three differential expression scripts keep the sample-sheet rows of the libraries in the count matrix, in the order of its columns, and stop when a library is not in the sheet. They read the whole sheet in file order before, which failed or matched a design to the wrong libraries when the sheet held other libraries or another order.
   - [2026-12-31 Thu] The test inputs are public human RNA-seq reads (SEQC, SRA study SRP025982) that align to 5 Mb of GRCh38 chromosome 22, in place of random sequences. The test config has one experiment of six libraries, three of the Universal Human Reference RNA and three of the Human Brain Reference RNA. =tools/get_test_data.sh= downloads the runs and the reference and writes the same inputs on each run.
   - [2026-12-31 Thu] Each rule declares a concurrency cost, and the new config key =available-concurrency= sets the budget of a run. A config written before this change needs the key. No rule computes a different result.
   - [2026-12-31 Thu] The comment at the top of the module names each variable the wrapper must define, and a unit test compares that list with the variables the rules use.
@@ -1285,6 +1286,10 @@ library(edgeR)
 library(cowplot)
 library(ggrepel)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "RNA-seq exploratory data analysis")
 parser$add_argument("--counts", required = TRUE, help = "Count matrix path (TSV or RDS)")
 parser$add_argument("--input-type", required = TRUE,
@@ -1299,11 +1304,7 @@ args <- parser$parse_args()
 samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 
 if (args$input_type == "featurecounts") {
-  # Read merged featureCounts matrix (Geneid + lib columns)
-  fc <- read.delim(args$counts, comment.char = "#")
-  counts <- as.matrix(fc[, -1])
-  rownames(counts) <- fc[[1]]
-  y <- DGEList(counts = counts)
+  y <- DGEList(counts = read_count_matrix(args$counts))
 } else {
   txi <- readRDS(args$counts)
   counts <- txi$counts
@@ -1320,6 +1321,7 @@ if (args$input_type == "featurecounts") {
 
 # Build design matrix
 formula <- as.formula(args$design)
+samples <- match_samples(samples, colnames(y))
 design <- model.matrix(formula, data = samples)
 
 # Filter lowly expressed genes
@@ -1557,6 +1559,10 @@ library(tidyverse)
 library(DESeq2)
 library(tximport)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "Differential expression with DESeq2")
 parser$add_argument("--counts", required = TRUE, help = "Count matrix (TSV or RDS)")
 parser$add_argument("--input-type", required = TRUE, choices = c("featurecounts", "tximport"))
@@ -1573,14 +1579,14 @@ samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 formula <- as.formula(args$design)
 
 if (args$input_type == "featurecounts") {
-  cts <- read.delim(args$counts)
-  count_mat <- as.matrix(cts[, -1])
-  rownames(count_mat) <- cts[[1]]
+  count_mat <- read_count_matrix(args$counts)
+  samples <- match_samples(samples, colnames(count_mat))
   dds <- DESeqDataSetFromMatrix(countData = count_mat,
                                 colData = samples,
                                 design = formula)
 } else {
   txi <- readRDS(args$counts)
+  samples <- match_samples(samples, colnames(txi$counts))
   dds <- DESeqDataSetFromTximport(txi, colData = samples, design = formula)
 }
 
@@ -1660,6 +1666,10 @@ library(argparse)
 library(tidyverse)
 library(edgeR)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "Differential expression with edgeR")
 parser$add_argument("--counts", required = TRUE)
 parser$add_argument("--input-type", required = TRUE, choices = c("featurecounts", "tximport"))
@@ -1675,10 +1685,7 @@ samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 formula <- as.formula(args$design)
 
 if (args$input_type == "featurecounts") {
-  cts <- read.delim(args$counts)
-  count_mat <- as.matrix(cts[, -1])
-  rownames(count_mat) <- cts[[1]]
-  y <- DGEList(counts = count_mat)
+  y <- DGEList(counts = read_count_matrix(args$counts))
 } else {
   txi <- readRDS(args$counts)
   y <- DGEList(counts = txi$counts)
@@ -1691,6 +1698,7 @@ if (args$input_type == "featurecounts") {
   y <- scaleOffset(y, log(norm_mat))
 }
 
+samples <- match_samples(samples, colnames(y))
 design <- model.matrix(formula, data = samples)
 keep <- filterByExpr(y, design)
 y <- y[keep, , keep.lib.sizes = FALSE]
@@ -1784,6 +1792,10 @@ library(tidyverse)
 library(edgeR)
 library(limma)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "Differential expression with limma-voom")
 parser$add_argument("--counts", required = TRUE)
 parser$add_argument("--input-type", required = TRUE, choices = c("featurecounts", "tximport"))
@@ -1799,10 +1811,7 @@ samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 formula <- as.formula(args$design)
 
 if (args$input_type == "featurecounts") {
-  cts <- read.delim(args$counts)
-  count_mat <- as.matrix(cts[, -1])
-  rownames(count_mat) <- cts[[1]]
-  y <- DGEList(counts = count_mat)
+  y <- DGEList(counts = read_count_matrix(args$counts))
 } else {
   txi <- readRDS(args$counts)
   y <- DGEList(counts = txi$counts)
@@ -1814,6 +1823,7 @@ if (args$input_type == "featurecounts") {
   y <- scaleOffset(y, log(norm_mat))
 }
 
+samples <- match_samples(samples, colnames(y))
 design <- model.matrix(formula, data = samples)
 keep <- filterByExpr(y, design)
 y <- y[keep, , keep.lib.sizes = FALSE]
@@ -1982,6 +1992,51 @@ if (!is.null(kegg_res) && nrow(as.data.frame(kegg_res)) > 0) {
   plot.new()
   text(0.5, 0.5, "No significant KEGG pathways")
   dev.off()
+}
+#+end_src
+*** Shared R functions
+:PROPERTIES:
+:ID:       f54a88fc-cef7-46d0-9adb-3c23cf931203
+:header-args:R: :tangle ./scripts/rnaseq_common.R
+:END:
+
+The exploratory script and the three differential expression scripts read the count matrix and match the sample sheet to its columns with the same two functions. Each script loads them from its own directory.
+
+#+begin_src R
+# Functions shared by the exploratory and differential expression scripts.
+# Tangled from rna-seq.org. Edit the org file, not this file.
+
+# Read a merged featureCounts table (Geneid, then one column per library) into
+# a matrix with genes in rows. Column names stay as written, so a library id
+# that starts with a digit or holds a hyphen is not changed.
+read_count_matrix <- function(path) {
+  cts <- read.delim(path, check.names = FALSE, comment.char = "#")
+  count_mat <- as.matrix(cts[, -1, drop = FALSE])
+  rownames(count_mat) <- cts[[1]]
+  count_mat
+}
+
+# Return the sample-sheet rows of the libraries in library_ids, in that order,
+# with library_id as row names. The count matrix of an experiment holds a
+# subset of the sample sheet, and its columns set the order.
+match_samples <- function(samples, library_ids) {
+  if (!"library_id" %in% colnames(samples)) {
+    stop("the sample sheet has no library_id column")
+  }
+  missing <- setdiff(library_ids, samples$library_id)
+  if (length(missing) > 0) {
+    stop("libraries of the count matrix are not in the sample sheet: ",
+         paste(missing, collapse = ", "))
+  }
+  repeated <- unique(samples$library_id[duplicated(samples$library_id)])
+  repeated <- intersect(repeated, library_ids)
+  if (length(repeated) > 0) {
+    stop("the sample sheet lists a library more than once: ",
+         paste(repeated, collapse = ", "))
+  }
+  matched <- as.data.frame(samples[match(library_ids, samples$library_id), , drop = FALSE])
+  rownames(matched) <- matched$library_id
+  matched
 }
 #+end_src
 ** Testing
@@ -2360,6 +2415,179 @@ def test_scripts_run_through_repo_root():
     calls = re.findall(r"=\s*f?\"(\S*scripts/\S+)\"", BODY)
     assert calls, "no script paths found"
     assert [c for c in calls if not c.startswith("{R_RNASEQ}/scripts/")] == []
+#+end_src
+**** R test setup
+:PROPERTIES:
+:ID:       e19ba575-03d2-4ef0-9968-7798499b720c
+:header-args:python: :tangle ./tests/unit/conftest.py
+:END:
+
+The tests of the R scripts run each script with Rscript on constructed inputs. They skip when Rscript or a package of the R environment is missing, unless =RNASEQ_REQUIRE_R=1= is set.
+
+#+begin_src python
+"""pytest setup for tests that run the R scripts.
+
+The R tests use the Rscript named by RNASEQ_RSCRIPT, or the one on PATH, and
+skip when it lacks the packages of envs/rnaseq-r-conda-env.yaml. With
+RNASEQ_REQUIRE_R=1 (set in CI) a missing Rscript or package stops the run
+instead, so a broken environment cannot pass by skipping.
+"""
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+RSCRIPT = os.environ.get("RNASEQ_RSCRIPT") or shutil.which("Rscript")
+R_PACKAGES = ("argparse", "tidyverse", "DESeq2", "edgeR", "limma", "tximport", "clusterProfiler")
+
+
+def r_packages_load():
+    if not RSCRIPT:
+        return False
+    code = "; ".join(f"suppressMessages(library({p}))" for p in R_PACKAGES)
+    return subprocess.run([RSCRIPT, "-e", code], capture_output=True).returncode == 0
+
+
+HAVE_R = r_packages_load()
+needs_r = pytest.mark.skipif(not HAVE_R, reason="Rscript with the packages of the R environment is not available")
+
+
+def pytest_configure(config):
+    if os.environ.get("RNASEQ_REQUIRE_R") == "1" and not HAVE_R:
+        raise pytest.UsageError("RNASEQ_REQUIRE_R=1 but Rscript or one of its packages is missing")
+#+end_src
+**** Sample matching in the R scripts
+:PROPERTIES:
+:ID:       39d06cdd-30dd-46a1-95f8-2c1598fb40a6
+:header-args:python: :tangle ./tests/unit/test_de_scripts.py
+:END:
+
+The count matrix of an experiment holds a subset of the libraries in the sample sheet. The tests run the three differential expression scripts and the exploratory script on a simulated matrix with a sample sheet in another order that also lists libraries of another experiment, and the results must equal those from a sheet that matches the matrix. The sign of each simulated fold change is known.
+
+#+begin_src python
+"""The exploratory and differential expression scripts on a simulated count matrix.
+
+The matrix has 300 genes and six libraries, three per group. Genes g000 to g029
+are eight times higher in the test group and genes g030 to g059 are eight times
+lower, so the sign of each fold change is known.
+"""
+import subprocess
+
+import numpy as np
+import pandas as pd
+import pytest
+from conftest import REPO, RSCRIPT, needs_r
+
+pytestmark = needs_r
+
+LIBS = ["N-1", "N-2", "N-3", "7T", "8T", "9T"]
+GROUP = dict(zip(LIBS, ["ctrl"] * 3 + ["trt"] * 3))
+TOOLS = ["deseq2", "edger", "limma"]
+
+
+def write_counts(path):
+    rng = np.random.default_rng(1)
+    base = rng.uniform(50, 500, size=300)
+    fold = np.ones(300)
+    fold[:30] = 8
+    fold[30:60] = 1 / 8
+    cols = {}
+    for lib in LIBS:
+        mean = base * (fold if GROUP[lib] == "trt" else 1)
+        cols[lib] = rng.negative_binomial(20, 20 / (20 + mean))
+    table = pd.DataFrame(cols)
+    table.insert(0, "Geneid", [f"g{i:03d}" for i in range(300)])
+    table.to_csv(path, sep="\t", index=False)
+
+
+def write_sheet(path, library_ids, extra=()):
+    rows = [{"library_id": lib, "group": GROUP[lib]} for lib in library_ids]
+    rows += [{"library_id": lib, "group": "other"} for lib in extra]
+    pd.DataFrame(rows).to_csv(path, sep="\t", index=False)
+
+
+def run_de(tool, inputs, sheet, contrast=("group", "trt", "ctrl")):
+    """Run one script on the simulated matrix with the named sample sheet."""
+    out_dir = inputs / f"{sheet}.{contrast[1]}_vs_{contrast[2]}"
+    out_dir.mkdir(exist_ok=True)
+    out = out_dir / f"{tool}.tsv"
+    done = subprocess.run(
+        [RSCRIPT, str(REPO / "scripts" / f"rnaseq_{tool}.R"),
+         "--counts", str(inputs / "counts.tsv"), "--input-type", "featurecounts",
+         "--sample-tsv", str(inputs / f"{sheet}.tsv"), "--design", "~ group",
+         "--contrast", *contrast,
+         "--out-tsv", str(out),
+         "--out-volcano", str(out_dir / f"{tool}.volcano.pdf"),
+         "--out-ma", str(out_dir / f"{tool}.ma.pdf")],
+        capture_output=True, text=True, cwd=out_dir,
+    )
+    return done, out
+
+
+@pytest.fixture(scope="module")
+def inputs(tmp_path_factory):
+    d = tmp_path_factory.mktemp("de")
+    write_counts(d / "counts.tsv")
+    write_sheet(d / "matched.tsv", LIBS)
+    # Another order, and two libraries of another experiment.
+    write_sheet(d / "whole.tsv", ["9T", "N-2", "7T", "N-1", "8T", "N-3"], extra=["X1", "X2"])
+    return d
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_fold_change_sign(inputs, tool):
+    done, out = run_de(tool, inputs, "matched")
+    assert done.returncode == 0, done.stderr
+    res = pd.read_csv(out, sep="\t").set_index("gene")
+    assert len(res) == 300
+    assert (res.loc[[f"g{i:03d}" for i in range(30)], "log2FoldChange"] > 1.5).all()
+    assert (res.loc[[f"g{i:03d}" for i in range(30, 60)], "log2FoldChange"] < -1.5).all()
+    assert (res["padj"] < 0.05).sum() >= 55
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_sheet_order_and_other_libraries_do_not_change_the_result(inputs, tool):
+    done_a, out_a = run_de(tool, inputs, "matched")
+    done_b, out_b = run_de(tool, inputs, "whole")
+    assert done_a.returncode == 0, done_a.stderr
+    assert done_b.returncode == 0, done_b.stderr
+    a = pd.read_csv(out_a, sep="\t").set_index("gene").sort_index()
+    b = pd.read_csv(out_b, sep="\t").set_index("gene").sort_index()
+    pd.testing.assert_frame_equal(a, b)
+
+
+@pytest.mark.parametrize("tool", TOOLS)
+def test_library_missing_from_the_sheet_stops_the_script(inputs, tool):
+    write_sheet(inputs / "short.tsv", LIBS[:5])
+    done, out = run_de(tool, inputs, "short")
+    assert done.returncode != 0
+    assert "not in the sample sheet: 9T" in done.stderr
+    assert not out.exists()
+
+
+def test_eda_matches_the_sheet_to_the_matrix_columns(inputs):
+    rds = inputs / "eda.rds"
+    done = subprocess.run(
+        [RSCRIPT, str(REPO / "scripts" / "rnaseq_eda.R"),
+         "--counts", str(inputs / "counts.tsv"), "--input-type", "featurecounts",
+         "--sample-tsv", str(inputs / "whole.tsv"), "--design", "~ group",
+         "--out-pca", str(inputs / "pca.pdf"), "--out-rds", str(rds)],
+        capture_output=True, text=True, cwd=inputs,
+    )
+    assert done.returncode == 0, done.stderr
+    show = subprocess.run(
+        [RSCRIPT, "-e",
+         f'x <- readRDS("{rds}"); cat(rownames(x$design), "\\n"); cat(x$design[, "grouptrt"], "\\n"); cat(colnames(x$logCPM), "\\n")'],
+        capture_output=True, text=True,
+    )
+    assert show.returncode == 0, show.stderr
+    design_rows, is_trt, columns = show.stdout.strip().split("\n")
+    assert design_rows.split() == LIBS
+    assert is_trt.split() == ["0", "0", "0", "1", "1", "1"]
+    assert columns.split() == LIBS
 #+end_src
 **** Test inputs
 :PROPERTIES:

@@ -7,6 +7,10 @@ library(edgeR)
 library(cowplot)
 library(ggrepel)
 
+# Load the shared functions from the directory of this script.
+script_path <- sub("^--file=", "", grep("^--file=", commandArgs(FALSE), value = TRUE)[1])
+source(file.path(dirname(script_path), "rnaseq_common.R"))
+
 parser <- ArgumentParser(description = "RNA-seq exploratory data analysis")
 parser$add_argument("--counts", required = TRUE, help = "Count matrix path (TSV or RDS)")
 parser$add_argument("--input-type", required = TRUE,
@@ -21,11 +25,7 @@ args <- parser$parse_args()
 samples <- read_tsv(args$sample_tsv, show_col_types = FALSE)
 
 if (args$input_type == "featurecounts") {
-  # Read merged featureCounts matrix (Geneid + lib columns)
-  fc <- read.delim(args$counts, comment.char = "#")
-  counts <- as.matrix(fc[, -1])
-  rownames(counts) <- fc[[1]]
-  y <- DGEList(counts = counts)
+  y <- DGEList(counts = read_count_matrix(args$counts))
 } else {
   txi <- readRDS(args$counts)
   counts <- txi$counts
@@ -42,6 +42,7 @@ if (args$input_type == "featurecounts") {
 
 # Build design matrix
 formula <- as.formula(args$design)
+samples <- match_samples(samples, colnames(y))
 design <- model.matrix(formula, data = samples)
 
 # Filter lowly expressed genes
