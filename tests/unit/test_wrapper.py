@@ -25,6 +25,48 @@ def test_dry_run_plans_the_fixture():
     assert done.returncode == 0, done.stderr[-2000:]
 
 
+def test_defaults_count_unstranded_with_the_default_threads_and_memory():
+    out = dry_run("--cores", "8").stdout
+    assert "-s 0 " in out and "-p non-strand-specific" in out
+    assert "--java-mem-size=4G" in out
+    assert "--runThreadN 8" in out and "--runThreadN 2" not in out
+
+
+def test_config_sets_strandedness_threads_and_qualimap_memory(tmp_path):
+    cfg = yaml.safe_load((REPO / "config" / "test.yaml").read_text())
+    cfg.update(
+        {
+            "strandedness": "reverse",
+            "qualimap-java-mem": "8G",
+            "threads": {"star_align": 2},
+        }
+    )
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    done = dry_run("--cores", "8", "--configfile", str(tmp_path / "config.yaml"))
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "-s 2 " in done.stdout and "-p strand-specific-reverse" in done.stdout
+    assert "--java-mem-size=8G" in done.stdout
+    assert "--runThreadN 2" in done.stdout
+
+
+def test_multiqc_waits_for_each_report():
+    done = dry_run("tests/full/rnaseq/qc/multiqc.html")
+    assert done.returncode == 0, done.stderr[-2000:]
+    jobs = {
+        row[0]: row[1]
+        for row in map(str.split, done.stdout.splitlines())
+        if len(row) == 2
+    }
+    # Six libraries, and four FASTQ files per library for FastQC.
+    reports = {
+        "rnaseq_fastp": "6",
+        "rnaseq_fastqc": "24",
+        "rnaseq_rseqc": "6",
+        "rnaseq_qualimap": "6",
+    }
+    assert {rule: jobs.get(rule) for rule in reports} == reports
+
+
 def test_merge_rule_does_not_match_a_table_of_one_library():
     # The two featureCounts rules write names with the same ending. A merge rule
     # that matched {library_id}.{ref_name} as an experiment failed in a run.

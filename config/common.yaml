@@ -1,6 +1,18 @@
 # rna-seq production configuration template. Paths expand ${HOME}.
 available-concurrency: 100
 
+# Optional keys, shown with their defaults.
+strandedness: unstranded
+qualimap-java-mem: 4G
+threads:
+  fastp: 8
+  fastqc: 2
+  star_index: 8
+  star_align: 8
+  featurecounts: 4
+  salmon_index: 8
+  salmon_quant: 8
+
 main-data-dir: /path/to/large/storage/rna-seq
 
 sample-tsv-path: /path/to/samples.tsv

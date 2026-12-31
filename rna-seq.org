@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The optional config keys =strandedness=, =threads=, and =qualimap-java-mem= set the strandedness for featureCounts and Qualimap, the threads per rule, and the Qualimap memory. Their defaults are the values the rules held before. The MultiQC job waits for the FastQC, RSeQC, and Qualimap reports, where it waited for fastp alone before.
   - [2026-12-31 Thu] The Qualimap job ignores the DISPLAY variable, so a run started over ssh with X11 forwarding does not fail when the forwarding ends.
   - [2026-12-31 Thu] The enrichment script stops when a lookup fails, where it wrote a "No significant" table before. The new required keys =gene_id_type= and =kegg_organism= of each experiment replace the fixed Ensembl id type and the choice between human and mouse. A test that finds no significant term writes a table with column names and no rows, in place of a one-line message. Enrichment jobs no longer share the clusterProfiler download cache.
   - [2026-12-31 Thu] The edgeR and limma-voom scripts stop with a message when the design has no coefficient for the contrast, as when the reference level is not the first level of the factor. The limma-voom script tested all coefficients in that case before, and wrote the result under the name of the contrast.
@@ -604,6 +605,18 @@ A project copies this template and the test wrapper, fills in its references, sa
 # rna-seq production configuration template. Paths expand ${HOME}.
 available-concurrency: 100
 
+# Optional keys, shown with their defaults.
+strandedness: unstranded
+qualimap-java-mem: 4G
+threads:
+  fastp: 8
+  fastqc: 2
+  star_index: 8
+  star_align: 8
+  featurecounts: 4
+  salmon_index: 8
+  salmon_quant: 8
+
 main-data-dir: /path/to/large/storage/rna-seq
 
 sample-tsv-path: /path/to/samples.tsv
@@ -651,6 +664,25 @@ properties:
     type: integer
     minimum: 1
     description: concurrency budget of a run; each rule declares a cost (index and STAR alignment 100, light rules 10), and --resources concurrency=N overrides the key
+  strandedness:
+    enum: [unstranded, forward, reverse]
+    description: strand of the transcript that read 1 matches (forward) or read 2 matches (reverse), for featureCounts and Qualimap; unstranded when the key is absent
+  threads:
+    type: object
+    description: threads of one job of a rule; a rule that is absent keeps its default (fastqc 2, featurecounts 4, the others 8)
+    additionalProperties: false
+    properties:
+      fastp: {type: integer, minimum: 1}
+      fastqc: {type: integer, minimum: 1}
+      star_index: {type: integer, minimum: 1}
+      star_align: {type: integer, minimum: 1}
+      featurecounts: {type: integer, minimum: 1}
+      salmon_index: {type: integer, minimum: 1}
+      salmon_quant: {type: integer, minimum: 1}
+  qualimap-java-mem:
+    type: string
+    pattern: "^[0-9]+[MG]$"
+    description: Java heap size of one Qualimap job, 4G when the key is absent
   main-data-dir:
     type: string
     description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/
@@ -775,6 +807,9 @@ The module takes paired-end FASTQ files to gene-level counts by two routes, STAR
 #   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
 #   RNASEQ_LIBRARY_IDS  library ids to process
 #   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
+#   RNASEQ_STRANDEDNESS  library strandedness for featureCounts and Qualimap: "unstranded", "forward", or "reverse"
+#   RNASEQ_THREADS      dict of threads per rule, with the keys fastp, fastqc, star_index, star_align, featurecounts, salmon_index, and salmon_quant
+#   RNASEQ_QUALIMAP_MEM  Java heap size of one Qualimap job, for example "4G"
 #   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb", "gene_id_type", "kegg_organism"}
 #
 # The wrapper must also provide the raw reads of every library as
@@ -812,7 +847,7 @@ rule rnaseq_fastp:
         f"{D_BENCHMARK}/{{library_id}}_rnaseq_fastp.tsv"
     resources:
         concurrency = 50,
-    threads: 8
+    threads: RNASEQ_THREADS["fastp"]
     output:
         r1   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R1.fastq.gz",
         r2   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R2.fastq.gz",
@@ -852,7 +887,7 @@ rule rnaseq_fastqc:
         out_dir = f"{D_RNASEQ}/qc",
     resources:
         concurrency = 10,
-    threads: 2
+    threads: RNASEQ_THREADS["fastqc"]
     output:
         html = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.html",
         zip  = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.zip",
@@ -897,7 +932,7 @@ rule rnaseq_star_index:
         sa_index_bases = lambda wc: RNASEQ_REFS[wc.ref_name].get("star_sa_bases", 14),
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["star_index"]
     output:
         sa = f"{D_RNASEQ}/ref/star/{{ref_name}}/SA",
     shell:
@@ -955,7 +990,7 @@ rule rnaseq_star_align:
         prefix     = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.",
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["star_align"]
     output:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
     shell:
@@ -992,9 +1027,11 @@ rule rnaseq_featurecounts:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.tsv"
+    params:
+        strand = {"unstranded": 0, "forward": 1, "reverse": 2}[RNASEQ_STRANDEDNESS],
     resources:
         concurrency = 25,
-    threads: 4
+    threads: RNASEQ_THREADS["featurecounts"]
     output:
         counts  = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
         summary = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv.summary",
@@ -1007,6 +1044,7 @@ rule rnaseq_featurecounts:
           -a "{input.gtf}" \
           -o "{output.counts}" \
           -p --countReadPairs \
+          -s {params.strand} \
           -T {threads} \
           "{input.bam}"
         """
@@ -1041,7 +1079,7 @@ rule rnaseq_salmon_index:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["salmon_index"]
     output:
         info = f"{D_RNASEQ}/ref/salmon/{{ref_name}}/info.json",
     shell:
@@ -1107,7 +1145,7 @@ rule rnaseq_salmon_quant:
         out_dir   = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon",
     resources:
         concurrency = 50,
-    threads: 8
+    threads: RNASEQ_THREADS["salmon_quant"]
     output:
         quant = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon/quant.sf",
     shell:
@@ -1585,10 +1623,16 @@ rule rnaseq_qualimap:
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.tsv"
     params:
-        out_dir = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+        out_dir  = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+        protocol = {
+            "unstranded": "non-strand-specific",
+            "forward": "strand-specific-forward",
+            "reverse": "strand-specific-reverse",
+        }[RNASEQ_STRANDEDNESS],
+        mem      = RNASEQ_QUALIMAP_MEM,
     resources:
         concurrency = 10,
-    threads: 4
+    threads: 1
     output:
         report = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}/qualimapReport.html",
     shell:
@@ -1602,8 +1646,9 @@ rule rnaseq_qualimap:
         qualimap rnaseq \
           -bam "{input.bam}" \
           -gtf "{input.gtf}" \
+          -p {params.protocol} \
           --outdir "{params.out_dir}" \
-          --java-mem-size=4G
+          --java-mem-size={params.mem}
         """
 #+end_src
 *** MultiQC
@@ -1611,7 +1656,7 @@ rule rnaseq_qualimap:
 :ID:       badbf218-1de0-4edf-a814-3a5da228290d
 :END:
 
-MultiQC gathers the reports in the quality control folder into one HTML report.
+[[https://multiqc.info][MultiQC]] gathers the quality control reports into one HTML report.
 
 #+begin_src snakemake
 # ==============================================================================
@@ -1622,11 +1667,28 @@ rule rnaseq_multiqc:
     message: "MultiQC aggregation of QC reports"
     conda: ENV_ALIGN
     input:
-        # MultiQC does not make its inputs run, so the trigger files are listed here.
+        # MultiQC reads the reports in the QC directory and does not make them
+        # run, so each report it gathers is listed here.
         fastp = expand(
             f"{D_RNASEQ}/qc/{{library_id}}_fastp.json",
             library_id=RNASEQ_LIBRARY_IDS,
         ),
+        fastqc = expand(
+            f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.zip",
+            library_id=RNASEQ_LIBRARY_IDS,
+            processing=["raw", "trimmed"],
+            read=["R1", "R2"],
+        ),
+        rseqc = sorted({
+            f"{D_RNASEQ}/qc/rseqc/{lib}.{exp['ref_name']}.read_distribution.txt"
+            for exp in de_map.values() if "star" in exp["align_method"]
+            for lib in exp["libs"]
+        }),
+        qualimap = sorted({
+            f"{D_RNASEQ}/qc/qualimap/{lib}.{exp['ref_name']}/qualimapReport.html"
+            for exp in de_map.values() if "star" in exp["align_method"]
+            for lib in exp["libs"]
+        }),
     log:
         cmd = f"{D_LOGS}/rnaseq_multiqc.log",
     benchmark:
@@ -2385,6 +2447,24 @@ SAMPLE_TSV = config["sample-tsv-path"]
 # Reference genomes: name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
 RNASEQ_REFS = config["refs"]
 
+# Library strandedness for featureCounts and Qualimap: unstranded, forward, or reverse.
+RNASEQ_STRANDEDNESS = config.get("strandedness", "unstranded")
+
+# Threads per rule. The config key threads replaces a default.
+RNASEQ_THREADS = {
+    "fastp": 8,
+    "fastqc": 2,
+    "star_index": 8,
+    "star_align": 8,
+    "featurecounts": 4,
+    "salmon_index": 8,
+    "salmon_quant": 8,
+    **config.get("threads", {}),
+}
+
+# Java heap size of one Qualimap job.
+RNASEQ_QUALIMAP_MEM = config.get("qualimap-java-mem", "4G")
+
 # Snakemake reads a relative conda path from the directory of the snakefile that
 # holds the rule, so the environment paths are made absolute here.
 def env_path(key):
@@ -2555,6 +2635,14 @@ def break_no_kegg_organism(cfg):
     del cfg["de-map"]["uhrr_vs_hbrr"]["kegg_organism"]
 
 
+def break_unknown_strandedness(cfg):
+    cfg["strandedness"] = "antisense"
+
+
+def break_threads_for_an_unknown_rule(cfg):
+    cfg["threads"] = {"star": 4}
+
+
 def break_no_concurrency_budget(cfg):
     del cfg["available-concurrency"]
 
@@ -2567,6 +2655,8 @@ def break_no_concurrency_budget(cfg):
         break_short_contrast,
         break_no_gene_id_type,
         break_no_kegg_organism,
+        break_unknown_strandedness,
+        break_threads_for_an_unknown_rule,
         break_no_concurrency_budget,
     ],
 )
@@ -3033,6 +3123,33 @@ def dry_run(*extra):
 def test_dry_run_plans_the_fixture():
     done = dry_run()
     assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_defaults_count_unstranded_with_the_default_threads_and_memory():
+    out = dry_run("--cores", "8").stdout
+    assert "-s 0 " in out and "-p non-strand-specific" in out
+    assert "--java-mem-size=4G" in out
+    assert "--runThreadN 8" in out and "--runThreadN 2" not in out
+
+
+def test_config_sets_strandedness_threads_and_qualimap_memory(tmp_path):
+    cfg = yaml.safe_load((REPO / "config" / "test.yaml").read_text())
+    cfg.update({"strandedness": "reverse", "qualimap-java-mem": "8G", "threads": {"star_align": 2}})
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    done = dry_run("--cores", "8", "--configfile", str(tmp_path / "config.yaml"))
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert "-s 2 " in done.stdout and "-p strand-specific-reverse" in done.stdout
+    assert "--java-mem-size=8G" in done.stdout
+    assert "--runThreadN 2" in done.stdout
+
+
+def test_multiqc_waits_for_each_report():
+    done = dry_run("tests/full/rnaseq/qc/multiqc.html")
+    assert done.returncode == 0, done.stderr[-2000:]
+    jobs = {row[0]: row[1] for row in map(str.split, done.stdout.splitlines()) if len(row) == 2}
+    # Six libraries, and four FASTQ files per library for FastQC.
+    reports = {"rnaseq_fastp": "6", "rnaseq_fastqc": "24", "rnaseq_rseqc": "6", "rnaseq_qualimap": "6"}
+    assert {rule: jobs.get(rule) for rule in reports} == reports
 
 
 def test_merge_rule_does_not_match_a_table_of_one_library():

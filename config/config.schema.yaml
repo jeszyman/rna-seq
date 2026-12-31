@@ -7,6 +7,25 @@ properties:
     type: integer
     minimum: 1
     description: concurrency budget of a run; each rule declares a cost (index and STAR alignment 100, light rules 10), and --resources concurrency=N overrides the key
+  strandedness:
+    enum: [unstranded, forward, reverse]
+    description: strand of the transcript that read 1 matches (forward) or read 2 matches (reverse), for featureCounts and Qualimap; unstranded when the key is absent
+  threads:
+    type: object
+    description: threads of one job of a rule; a rule that is absent keeps its default (fastqc 2, featurecounts 4, the others 8)
+    additionalProperties: false
+    properties:
+      fastp: {type: integer, minimum: 1}
+      fastqc: {type: integer, minimum: 1}
+      star_index: {type: integer, minimum: 1}
+      star_align: {type: integer, minimum: 1}
+      featurecounts: {type: integer, minimum: 1}
+      salmon_index: {type: integer, minimum: 1}
+      salmon_quant: {type: integer, minimum: 1}
+  qualimap-java-mem:
+    type: string
+    pattern: "^[0-9]+[MG]$"
+    description: Java heap size of one Qualimap job, 4G when the key is absent
   main-data-dir:
     type: string
     description: root of the data tree, with results in rnaseq/, logs/, and benchmark/ under it and raw FASTQ files read from inputs/

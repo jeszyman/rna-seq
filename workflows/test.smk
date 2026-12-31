@@ -70,6 +70,24 @@ SAMPLE_TSV = config["sample-tsv-path"]
 # Reference genomes: name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
 RNASEQ_REFS = config["refs"]
 
+# Library strandedness for featureCounts and Qualimap: unstranded, forward, or reverse.
+RNASEQ_STRANDEDNESS = config.get("strandedness", "unstranded")
+
+# Threads per rule. The config key threads replaces a default.
+RNASEQ_THREADS = {
+    "fastp": 8,
+    "fastqc": 2,
+    "star_index": 8,
+    "star_align": 8,
+    "featurecounts": 4,
+    "salmon_index": 8,
+    "salmon_quant": 8,
+    **config.get("threads", {}),
+}
+
+# Java heap size of one Qualimap job.
+RNASEQ_QUALIMAP_MEM = config.get("qualimap-java-mem", "4G")
+
 # Snakemake reads a relative conda path from the directory of the snakefile that
 # holds the rule, so the environment paths are made absolute here.
 def env_path(key):

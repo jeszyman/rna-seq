@@ -19,6 +19,9 @@
 #   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
 #   RNASEQ_LIBRARY_IDS  library ids to process
 #   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
+#   RNASEQ_STRANDEDNESS  library strandedness for featureCounts and Qualimap: "unstranded", "forward", or "reverse"
+#   RNASEQ_THREADS      dict of threads per rule, with the keys fastp, fastqc, star_index, star_align, featurecounts, salmon_index, and salmon_quant
+#   RNASEQ_QUALIMAP_MEM  Java heap size of one Qualimap job, for example "4G"
 #   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb", "gene_id_type", "kegg_organism"}
 #
 # The wrapper must also provide the raw reads of every library as
@@ -42,7 +45,7 @@ rule rnaseq_fastp:
         f"{D_BENCHMARK}/{{library_id}}_rnaseq_fastp.tsv"
     resources:
         concurrency = 50,
-    threads: 8
+    threads: RNASEQ_THREADS["fastp"]
     output:
         r1   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R1.fastq.gz",
         r2   = f"{D_RNASEQ}/fastqs/{{library_id}}.trimmed_R2.fastq.gz",
@@ -73,7 +76,7 @@ rule rnaseq_fastqc:
         out_dir = f"{D_RNASEQ}/qc",
     resources:
         concurrency = 10,
-    threads: 2
+    threads: RNASEQ_THREADS["fastqc"]
     output:
         html = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.html",
         zip  = f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.zip",
@@ -105,7 +108,7 @@ rule rnaseq_star_index:
         sa_index_bases = lambda wc: RNASEQ_REFS[wc.ref_name].get("star_sa_bases", 14),
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["star_index"]
     output:
         sa = f"{D_RNASEQ}/ref/star/{{ref_name}}/SA",
     shell:
@@ -154,7 +157,7 @@ rule rnaseq_star_align:
         prefix     = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.",
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["star_align"]
     output:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
     shell:
@@ -182,9 +185,11 @@ rule rnaseq_featurecounts:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_featurecounts.tsv"
+    params:
+        strand = {"unstranded": 0, "forward": 1, "reverse": 2}[RNASEQ_STRANDEDNESS],
     resources:
         concurrency = 25,
-    threads: 4
+    threads: RNASEQ_THREADS["featurecounts"]
     output:
         counts  = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
         summary = f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv.summary",
@@ -197,6 +202,7 @@ rule rnaseq_featurecounts:
           -a "{input.gtf}" \
           -o "{output.counts}" \
           -p --countReadPairs \
+          -s {params.strand} \
           -T {threads} \
           "{input.bam}"
         """
@@ -218,7 +224,7 @@ rule rnaseq_salmon_index:
         index_dir = f"{D_RNASEQ}/ref/salmon/{{ref_name}}",
     resources:
         concurrency = 100,
-    threads: 8
+    threads: RNASEQ_THREADS["salmon_index"]
     output:
         info = f"{D_RNASEQ}/ref/salmon/{{ref_name}}/info.json",
     shell:
@@ -275,7 +281,7 @@ rule rnaseq_salmon_quant:
         out_dir   = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon",
     resources:
         concurrency = 50,
-    threads: 8
+    threads: RNASEQ_THREADS["salmon_quant"]
     output:
         quant = f"{D_RNASEQ}/quant/{{library_id}}.{{ref_name}}.salmon/quant.sf",
     shell:
@@ -502,10 +508,16 @@ rule rnaseq_qualimap:
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.tsv"
     params:
-        out_dir = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+        out_dir  = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}",
+        protocol = {
+            "unstranded": "non-strand-specific",
+            "forward": "strand-specific-forward",
+            "reverse": "strand-specific-reverse",
+        }[RNASEQ_STRANDEDNESS],
+        mem      = RNASEQ_QUALIMAP_MEM,
     resources:
         concurrency = 10,
-    threads: 4
+    threads: 1
     output:
         report = f"{D_RNASEQ}/qc/qualimap/{{library_id}}.{{ref_name}}/qualimapReport.html",
     shell:
@@ -519,8 +531,9 @@ rule rnaseq_qualimap:
         qualimap rnaseq \
           -bam "{input.bam}" \
           -gtf "{input.gtf}" \
+          -p {params.protocol} \
           --outdir "{params.out_dir}" \
-          --java-mem-size=4G
+          --java-mem-size={params.mem}
         """
 # ==============================================================================
 # MultiQC
@@ -530,11 +543,28 @@ rule rnaseq_multiqc:
     message: "MultiQC aggregation of QC reports"
     conda: ENV_ALIGN
     input:
-        # MultiQC does not make its inputs run, so the trigger files are listed here.
+        # MultiQC reads the reports in the QC directory and does not make them
+        # run, so each report it gathers is listed here.
         fastp = expand(
             f"{D_RNASEQ}/qc/{{library_id}}_fastp.json",
             library_id=RNASEQ_LIBRARY_IDS,
         ),
+        fastqc = expand(
+            f"{D_RNASEQ}/qc/{{library_id}}.{{processing}}_{{read}}_fastqc.zip",
+            library_id=RNASEQ_LIBRARY_IDS,
+            processing=["raw", "trimmed"],
+            read=["R1", "R2"],
+        ),
+        rseqc = sorted({
+            f"{D_RNASEQ}/qc/rseqc/{lib}.{exp['ref_name']}.read_distribution.txt"
+            for exp in de_map.values() if "star" in exp["align_method"]
+            for lib in exp["libs"]
+        }),
+        qualimap = sorted({
+            f"{D_RNASEQ}/qc/qualimap/{lib}.{exp['ref_name']}/qualimapReport.html"
+            for exp in de_map.values() if "star" in exp["align_method"]
+            for lib in exp["libs"]
+        }),
     log:
         cmd = f"{D_LOGS}/rnaseq_multiqc.log",
     benchmark:

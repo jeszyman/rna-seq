@@ -49,6 +49,14 @@ def break_no_kegg_organism(cfg):
     del cfg["de-map"]["uhrr_vs_hbrr"]["kegg_organism"]
 
 
+def break_unknown_strandedness(cfg):
+    cfg["strandedness"] = "antisense"
+
+
+def break_threads_for_an_unknown_rule(cfg):
+    cfg["threads"] = {"star": 4}
+
+
 def break_no_concurrency_budget(cfg):
     del cfg["available-concurrency"]
 
@@ -61,6 +69,8 @@ def break_no_concurrency_budget(cfg):
         break_short_contrast,
         break_no_gene_id_type,
         break_no_kegg_organism,
+        break_unknown_strandedness,
+        break_threads_for_an_unknown_rule,
         break_no_concurrency_budget,
     ],
 )
