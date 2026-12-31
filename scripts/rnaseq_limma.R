@@ -46,20 +46,12 @@ y <- calcNormFactors(y)
 v <- voom(y, design)
 fit <- lmFit(v, design)
 
-# Build contrast
-contrast_factor <- args$contrast[1]
+# Test the coefficient of the test level against the reference level
 contrast_test <- args$contrast[2]
 contrast_ref <- args$contrast[3]
-coef_test <- paste0(contrast_factor, contrast_test)
-coef_ref <- paste0(contrast_factor, contrast_ref)
-
-# When the reference level is the intercept, the design has no coef_ref column, so coef_test is tested directly.
-if (coef_test %in% colnames(design)) {
-  contrast_vec <- makeContrasts(contrasts = coef_test, levels = design)
-  fit2 <- contrasts.fit(fit, contrast_vec)
-} else {
-  fit2 <- fit
-}
+coef_test <- contrast_coefficient(design, samples, args$contrast)
+contrast_vec <- makeContrasts(contrasts = coef_test, levels = design)
+fit2 <- contrasts.fit(fit, contrast_vec)
 
 fit2 <- eBayes(fit2)
 res <- topTable(fit2, number = Inf, sort.by = "P")

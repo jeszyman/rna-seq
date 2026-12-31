@@ -46,11 +46,10 @@ y <- estimateDisp(y, design)
 
 fit <- glmQLFit(y, design)
 
-# Build contrast vector from named levels
-contrast_factor <- args$contrast[1]
+# Test the coefficient of the test level against the reference level
 contrast_test <- args$contrast[2]
 contrast_ref <- args$contrast[3]
-coef_name <- paste0(contrast_factor, contrast_test)
+coef_name <- contrast_coefficient(design, samples, args$contrast)
 qlf <- glmQLFTest(fit, coef = coef_name)
 
 res <- topTags(qlf, n = Inf, sort.by = "PValue")$table

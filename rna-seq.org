@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The edgeR and limma-voom scripts stop with a message when the design has no coefficient for the contrast, as when the reference level is not the first level of the factor. The limma-voom script tested all coefficients in that case before, and wrote the result under the name of the contrast.
   - [2026-12-31 Thu] The merged featureCounts matrix and the tximport object name each library by its id in the config. A pattern on the file path named them before, which failed for an id that holds a dot or, in the tximport object, does not start with "lib". The merge is the script =scripts/rnaseq_merge_featurecounts.py=, run in the alignment environment.
   - [2026-12-31 Thu] The test inputs hold 10,000 read pairs per library, and a pair spans at most 100 kb of the reference. RSeQC gene body coverage takes 10 to 20 seconds per test library, where it did not finish in 10 minutes before.
   - [2026-12-31 Thu] The R environment holds rtracklayer, which the tximport script calls, and the BAM quality control environment holds genePredToBed. Qualimap reads an uncompressed copy of the GTF file. One rule per reference writes the BED file that the RSeQC jobs read, where each RSeQC job wrote the same file before.
@@ -1209,7 +1210,7 @@ saveRDS(txi, file = args$out_rds)
 :header-args:python: :tangle ./scripts/rnaseq_merge_featurecounts.py
 :END:
 
-The rule joins the per-library featureCounts tables of one experiment into one matrix with a column per library, named by the experiment's library ids in the config.
+The rule joins the per-library featureCounts tables of one experiment into one matrix with a column per library, named by library id.
 
 #+begin_src snakemake
 # ==============================================================================
@@ -1850,11 +1851,10 @@ y <- estimateDisp(y, design)
 
 fit <- glmQLFit(y, design)
 
-# Build contrast vector from named levels
-contrast_factor <- args$contrast[1]
+# Test the coefficient of the test level against the reference level
 contrast_test <- args$contrast[2]
 contrast_ref <- args$contrast[3]
-coef_name <- paste0(contrast_factor, contrast_test)
+coef_name <- contrast_coefficient(design, samples, args$contrast)
 qlf <- glmQLFTest(fit, coef = coef_name)
 
 res <- topTags(qlf, n = Inf, sort.by = "PValue")$table
@@ -1975,20 +1975,12 @@ y <- calcNormFactors(y)
 v <- voom(y, design)
 fit <- lmFit(v, design)
 
-# Build contrast
-contrast_factor <- args$contrast[1]
+# Test the coefficient of the test level against the reference level
 contrast_test <- args$contrast[2]
 contrast_ref <- args$contrast[3]
-coef_test <- paste0(contrast_factor, contrast_test)
-coef_ref <- paste0(contrast_factor, contrast_ref)
-
-# When the reference level is the intercept, the design has no coef_ref column, so coef_test is tested directly.
-if (coef_test %in% colnames(design)) {
-  contrast_vec <- makeContrasts(contrasts = coef_test, levels = design)
-  fit2 <- contrasts.fit(fit, contrast_vec)
-} else {
-  fit2 <- fit
-}
+coef_test <- contrast_coefficient(design, samples, args$contrast)
+contrast_vec <- makeContrasts(contrasts = coef_test, levels = design)
+fit2 <- contrasts.fit(fit, contrast_vec)
 
 fit2 <- eBayes(fit2)
 res <- topTable(fit2, number = Inf, sort.by = "P")
@@ -2180,6 +2172,37 @@ match_samples <- function(samples, library_ids) {
   matched <- as.data.frame(samples[match(library_ids, samples$library_id), , drop = FALSE])
   rownames(matched) <- matched$library_id
   matched
+}
+
+# Return the name of the design coefficient that tests test_level against
+# ref_level of one factor: the factor name followed by the test level. That
+# coefficient is the contrast only in a design with an intercept in which
+# ref_level is the first level of the factor. Any other case stops the script.
+contrast_coefficient <- function(design, samples, contrast) {
+  factor_name <- contrast[1]
+  test_level <- contrast[2]
+  ref_level <- contrast[3]
+  if (!factor_name %in% colnames(samples)) {
+    stop("the sample sheet has no column ", factor_name)
+  }
+  factor_levels <- levels(factor(samples[[factor_name]]))
+  for (level in c(test_level, ref_level)) {
+    if (!level %in% factor_levels) {
+      stop("the experiment has no library with ", factor_name, " = ", level,
+           " (levels: ", paste(factor_levels, collapse = ", "), ")")
+    }
+  }
+  coef_name <- paste0(factor_name, test_level)
+  ref_name <- paste0(factor_name, ref_level)
+  if (factor_levels[1] != ref_level || !coef_name %in% colnames(design) ||
+        ref_name %in% colnames(design)) {
+    stop("the design has no coefficient that tests ", test_level,
+         " against the reference level ", ref_level, " of ", factor_name,
+         ". The reference level must be the first level of the factor in a design with an intercept",
+         " (levels: ", paste(factor_levels, collapse = ", "),
+         "; design columns: ", paste(colnames(design), collapse = ", "), ")")
+  }
+  coef_name
 }
 #+end_src
 ** Testing
@@ -2745,6 +2768,23 @@ def test_library_missing_from_the_sheet_stops_the_script(inputs, tool):
     done, out = run_de(tool, inputs, "short")
     assert done.returncode != 0
     assert "not in the sample sheet: 9T" in done.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("tool", ["edger", "limma"])
+def test_reference_that_is_not_the_first_level_stops_the_script(inputs, tool):
+    # The coefficient groupctrl is not in the design, because ctrl is the baseline.
+    done, out = run_de(tool, inputs, "matched", contrast=("group", "ctrl", "trt"))
+    assert done.returncode != 0
+    assert "no coefficient that tests ctrl against the reference level trt" in done.stderr
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("tool", ["edger", "limma"])
+def test_level_that_no_library_has_stops_the_script(inputs, tool):
+    done, out = run_de(tool, inputs, "matched", contrast=("group", "treated", "ctrl"))
+    assert done.returncode != 0
+    assert "no library with group = treated" in done.stderr
     assert not out.exists()
 
 

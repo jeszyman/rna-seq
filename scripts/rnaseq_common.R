@@ -33,3 +33,34 @@ match_samples <- function(samples, library_ids) {
   rownames(matched) <- matched$library_id
   matched
 }
+
+# Return the name of the design coefficient that tests test_level against
+# ref_level of one factor: the factor name followed by the test level. That
+# coefficient is the contrast only in a design with an intercept in which
+# ref_level is the first level of the factor. Any other case stops the script.
+contrast_coefficient <- function(design, samples, contrast) {
+  factor_name <- contrast[1]
+  test_level <- contrast[2]
+  ref_level <- contrast[3]
+  if (!factor_name %in% colnames(samples)) {
+    stop("the sample sheet has no column ", factor_name)
+  }
+  factor_levels <- levels(factor(samples[[factor_name]]))
+  for (level in c(test_level, ref_level)) {
+    if (!level %in% factor_levels) {
+      stop("the experiment has no library with ", factor_name, " = ", level,
+           " (levels: ", paste(factor_levels, collapse = ", "), ")")
+    }
+  }
+  coef_name <- paste0(factor_name, test_level)
+  ref_name <- paste0(factor_name, ref_level)
+  if (factor_levels[1] != ref_level || !coef_name %in% colnames(design) ||
+        ref_name %in% colnames(design)) {
+    stop("the design has no coefficient that tests ", test_level,
+         " against the reference level ", ref_level, " of ", factor_name,
+         ". The reference level must be the first level of the factor in a design with an intercept",
+         " (levels: ", paste(factor_levels, collapse = ", "),
+         "; design columns: ", paste(colnames(design), collapse = ", "), ")")
+  }
+  coef_name
+}
