@@ -92,6 +92,13 @@ def test_qualimap_reads_the_uncompressed_gtf():
     )
 
 
+def test_qualimap_does_not_open_an_x11_display():
+    # Java stops when DISPLAY names a display it cannot reach, as after an ssh
+    # session with X11 forwarding ends.
+    shell = rule_text("rnaseq_qualimap").split("shell:")[1]
+    assert "unset DISPLAY" in shell.split("qualimap rnaseq")[0]
+
+
 def test_enrichment_jobs_do_not_share_a_download_cache():
     # clusterProfiler keeps its KEGG category file in the R user data directory.
     # Jobs that started together left a zero-byte file there, and it stayed.

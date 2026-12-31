@@ -513,6 +513,9 @@ rule rnaseq_qualimap:
         exec &>> "{log.cmd}"
         echo "[Qualimap] $(date) lib={wildcards.library_id} ref={wildcards.ref_name}"
 
+        # Java stops when DISPLAY names a display it cannot reach.
+        unset DISPLAY
+
         qualimap rnaseq \
           -bam "{input.bam}" \
           -gtf "{input.gtf}" \
