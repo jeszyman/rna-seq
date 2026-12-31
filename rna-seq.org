@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The test inputs hold 10,000 read pairs per library, and a pair spans at most 100 kb of the reference. RSeQC gene body coverage of one library takes 10 to 20 seconds on them, against more than an hour on the test inputs before.
   - [2026-12-31 Thu] The R environment holds rtracklayer, which the tximport script calls, and the BAM quality control environment holds genePredToBed. Qualimap reads an uncompressed copy of the GTF file. One rule per reference writes the BED file that the RSeQC jobs read, where each RSeQC job wrote the same file before.
   - [2026-12-31 Thu] The exploratory script and the three differential expression scripts keep the sample-sheet rows of the libraries in the count matrix, in the order of its columns, and stop when a library is not in the sheet. They read the whole sheet in file order before, which failed or matched a design to the wrong libraries when the sheet held other libraries or another order.
   - [2026-12-31 Thu] The test inputs are public human RNA-seq reads (SEQC, SRA study SRP025982) that align to 5 Mb of GRCh38 chromosome 22, in place of random sequences. The test config has one experiment of six libraries, three of the Universal Human Reference RNA and three of the Human Brain Reference RNA. =tools/get_test_data.sh= downloads the runs and the reference and writes the same inputs on each run.
@@ -206,7 +207,10 @@ parse_args() {
     # Read pairs read from the start of each run, read pairs kept per run,
     # and threads for STAR and Salmon.
     declare -g max_spots=3000000
-    declare -g max_pairs=20000
+    declare -g max_pairs=10000
+
+    # Longest stretch of the slice that a kept pair may span, in bases.
+    declare -g max_span=100000
     declare -g threads=4
 
     declare -g out_fa="${out_dir}/${ref_stem}.fa.gz"
@@ -307,9 +311,11 @@ PY
 
 # From the first max_spots read pairs of a run, keep the first max_pairs
 # pairs, in run order, that STAR aligns to the slice as a uniquely mapped
-# proper pair. STAR is slow on reads from outside a small reference, so Salmon
-# first selects the pairs that map to a transcript of the slice, and STAR
-# aligns only those.
+# proper pair over at most max_span bases. STAR is slow on reads from outside a
+# small reference, so Salmon first selects the pairs that map to a transcript of
+# the slice, and STAR aligns only those. The span limit drops the 5% of pairs
+# whose mates or read parts STAR joins across much of the slice. RSeQC gene body
+# coverage of one library did not finish in 10 minutes with them.
 fetch_run() {
     local run=$1
     local run_dir="${work_dir}/${run}"
@@ -333,7 +339,8 @@ fetch_run() {
         --outSAMtype BAM Unsorted \
         --outFileNamePrefix "${run_dir}/star." \
         --runThreadN "$threads" >&2
-    samtools view -f 0x42 -F 0x900 -q 255 "${run_dir}/star.Aligned.out.bam" \
+    samtools view -f 0x42 -F 0x900 -q 255 \
+        -e "tlen <= ${max_span} && tlen >= -${max_span}" "${run_dir}/star.Aligned.out.bam" \
         | cut -f 1 > "${run_dir}/star_names.txt"
     filter_pairs "${run_dir}/star_names.txt" "$max_pairs" \
         "${run_dir}/salmon_1.fastq" "${run_dir}/salmon_2.fastq" \
@@ -1371,7 +1378,7 @@ saveRDS(list(design = design, logCPM = logCPM, pca = pca, y = y),
 :ID:       edc28049-d1c8-4f73-8e9a-297f9dfd09c6
 :END:
 
-Qualimap reads an uncompressed GTF file, and RSeQC reads gene models in BED12 format. One job per reference writes each file, and the jobs of the libraries read them.
+Qualimap reads an uncompressed GTF file, and RSeQC reads gene models in BED12 format. One job per reference writes each file.
 
 #+begin_src snakemake
 # ==============================================================================
@@ -2104,11 +2111,11 @@ The test inputs are human RNA-seq reads from the Sequencing Quality Control (SEQ
 
 The reference is 5 Mb of GRCh38 chromosome 22, positions 36,000,001 to 41,000,000, from Ensembl release 110. The FASTA file holds the 5 Mb as one contig named =22_36000001_41000000=. The GTF file holds the 208 genes of the Ensembl release 110 annotation that lie wholly inside the 5 Mb, 100 of them protein-coding, with coordinates counted from the start of the contig. The gene ids are Ensembl gene ids without a version.
 
-The reads are from six runs of the SEQC project ([[https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE47774][GSE47774]], SRA study SRP025982), which sequenced cDNA libraries as 2 x 100-base read pairs on the Illumina HiSeq 2000. Three runs are libraries of SEQC sample A, the Universal Human Reference RNA (group =UHRR=), and three are libraries of sample B, the Human Brain Reference RNA (group =HBRR=). [[file:tests/provenance/SRP025982.tsv]] lists the six runs with their sample titles. From the first 3,000,000 read pairs of a run, the script keeps the first 20,000 pairs, in run order, that STAR aligns to the contig as a uniquely mapped proper pair. The three UHRR libraries hold 20,000 pairs each, and the three HBRR libraries hold 18,724, 18,182, and 17,719 pairs. A kept pair is the run's own FASTQ record, with its full length and base qualities.
+The reads are from six runs of the SEQC project ([[https://www.ncbi.nlm.nih.gov/geo/query/acc.cgi?acc=GSE47774][GSE47774]], SRA study SRP025982), which sequenced cDNA libraries as 2 x 100-base read pairs on the Illumina HiSeq 2000. Three runs are libraries of SEQC sample A, the Universal Human Reference RNA (group =UHRR=), and three are libraries of sample B, the Human Brain Reference RNA (group =HBRR=). [[file:tests/provenance/SRP025982.tsv]] lists the six runs with their sample titles. From the first 3,000,000 read pairs of a run, our rna-seq test-data script retains the first 10,000 pairs, in run order, that STAR aligns to the contig as a uniquely mapped proper pair spanning at most 100 kb. A retained pair is the run's own FASTQ record, with its full length and base qualities.
 
 The sample sheet [[file:config/samples_test.tsv]] gives the FASTQ file names, the group, and the SEQC sample title of each library. The test config names one experiment, =uhrr_vs_hbrr=, which tests UHRR against HBRR.
 
-The reference FASTA file, the GTF file, and the twelve FASTQ files under =tests/full/inputs/= are committed (22 MB). Every other path under =tests/full/= is written by a fixture run and is git-ignored.
+The reference FASTA file, the GTF file, and the twelve FASTQ files under =tests/full/inputs/= are committed (12 MB). Every other path under =tests/full/= is written by a fixture run and is git-ignored.
 
 *** Test configuration
 :PROPERTIES:
@@ -2751,7 +2758,7 @@ def test_read_pairs_match_the_reference(reference, row):
     r1 = fastq_records(INPUTS / row["r1_basename"])
     r2 = fastq_records(INPUTS / row["r2_basename"])
     assert [name for name, _ in r1] == [name for name, _ in r2]
-    assert 5_000 <= len(r1) <= 20_000
+    assert len(r1) == 10_000
     # Bases 36 to 65 of a read from the slice occur in the reference on one
     # strand, unless a splice junction or a mismatch falls in them. Random
     # reads give 0 of 200, and the committed libraries give 149 to 169.

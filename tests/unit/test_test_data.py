@@ -1,4 +1,5 @@
 """The committed test inputs are real reads that match the committed reference slice."""
+
 import csv
 import gzip
 from pathlib import Path
@@ -66,10 +67,12 @@ def test_read_pairs_match_the_reference(reference, row):
     r1 = fastq_records(INPUTS / row["r1_basename"])
     r2 = fastq_records(INPUTS / row["r2_basename"])
     assert [name for name, _ in r1] == [name for name, _ in r2]
-    assert 5_000 <= len(r1) <= 20_000
+    assert len(r1) == 10_000
     # Bases 36 to 65 of a read from the slice occur in the reference on one
     # strand, unless a splice junction or a mismatch falls in them. Random
     # reads give 0 of 200, and the committed libraries give 149 to 169.
     sample = [seq[35:65] for _, seq in r1[:200]]
-    found = sum(s in sequence or s.translate(COMPLEMENT)[::-1] in sequence for s in sample)
+    found = sum(
+        s in sequence or s.translate(COMPLEMENT)[::-1] in sequence for s in sample
+    )
     assert found > 100

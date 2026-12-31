@@ -54,7 +54,10 @@ parse_args() {
     # Read pairs read from the start of each run, read pairs kept per run,
     # and threads for STAR and Salmon.
     declare -g max_spots=3000000
-    declare -g max_pairs=20000
+    declare -g max_pairs=10000
+
+    # Longest stretch of the slice that a kept pair may span, in bases.
+    declare -g max_span=100000
     declare -g threads=4
 
     declare -g out_fa="${out_dir}/${ref_stem}.fa.gz"
@@ -155,9 +158,11 @@ PY
 
 # From the first max_spots read pairs of a run, keep the first max_pairs
 # pairs, in run order, that STAR aligns to the slice as a uniquely mapped
-# proper pair. STAR is slow on reads from outside a small reference, so Salmon
-# first selects the pairs that map to a transcript of the slice, and STAR
-# aligns only those.
+# proper pair over at most max_span bases. STAR is slow on reads from outside a
+# small reference, so Salmon first selects the pairs that map to a transcript of
+# the slice, and STAR aligns only those. The span limit drops the 5% of pairs
+# whose mates or read parts STAR joins across much of the slice. RSeQC gene body
+# coverage of one library did not finish in 10 minutes with them.
 fetch_run() {
     local run=$1
     local run_dir="${work_dir}/${run}"
@@ -181,7 +186,8 @@ fetch_run() {
         --outSAMtype BAM Unsorted \
         --outFileNamePrefix "${run_dir}/star." \
         --runThreadN "$threads" >&2
-    samtools view -f 0x42 -F 0x900 -q 255 "${run_dir}/star.Aligned.out.bam" \
+    samtools view -f 0x42 -F 0x900 -q 255 \
+        -e "tlen <= ${max_span} && tlen >= -${max_span}" "${run_dir}/star.Aligned.out.bam" \
         | cut -f 1 > "${run_dir}/star_names.txt"
     filter_pairs "${run_dir}/star_names.txt" "$max_pairs" \
         "${run_dir}/salmon_1.fastq" "${run_dir}/salmon_2.fastq" \
