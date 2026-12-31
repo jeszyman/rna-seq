@@ -36,6 +36,7 @@ The workflow has not completed a run. The committed test inputs are random seque
 # Change log
 
 -   Development since last tag  
+    -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The comment at the top of the module names each variable the wrapper must define, and a unit test compares that list with the variables the rules use.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-31 Thu] </span></span> The module reads no config. The wrapper passes the reference genomes to it as `RNASEQ_REFS`. No rule computes a different result.
     -   <span class="timestamp-wrapper"><span class="timestamp">[2026-12-30 Wed] </span></span> Biopipe audit. `rna-seq.org` holds the workflow, scripts, configs, and environment files as tangle blocks. The wrapper checks the config against `config/config.schema.yaml`. The test config uses paths relative to the repository. The conda environments moved to `envs/` with versions pinned to the installed ones. The test sample sheet moved to `config/samples_test.tsv`. Added `LICENSE`, `CITATION.cff`, a root `Snakefile`, `README.md`, `config/common.yaml`, and a unit test of the config schema. No rule computes a different result.
 -   <span class="timestamp-wrapper"><span class="timestamp">[2022-10-28 Fri] </span></span> Stable 1.0.1 libraries\_tsv naming abstracted

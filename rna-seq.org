@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The comment at the top of the module names each variable the wrapper must define, and a unit test compares that list with the variables the rules use.
   - [2026-12-31 Thu] The module reads no config. The wrapper passes the reference genomes to it as =RNASEQ_REFS=. No rule computes a different result.
   - [2026-12-30 Wed] Biopipe audit. =rna-seq.org= holds the workflow, scripts, configs, and environment files as tangle blocks. The wrapper checks the config against =config/config.schema.yaml=. The test config uses paths relative to the repository. The conda environments moved to =envs/= with versions pinned to the installed ones. The test sample sheet moved to =config/samples_test.tsv=. Added =LICENSE=, =CITATION.cff=, a root =Snakefile=, =README.md=, =config/common.yaml=, and a unit test of the config schema. No rule computes a different result.
 - [2022-10-28 Fri] Stable 1.0.1 libraries_tsv naming abstracted
@@ -689,6 +690,23 @@ The module takes paired-end FASTQ files to gene-level counts by two routes, STAR
 # This is a modular snakefile, intended to be incorporated into a larger
 # workflow using the "include:" directive.
 # (See https://snakemake.readthedocs.io/en/stable/snakefiles/modularization.html)
+#
+# The module reads no config. The including wrapper must define:
+#   R_RNASEQ            path of the rna-seq repository root (scripts run from R_RNASEQ/scripts)
+#   D_RNASEQ            output root (fastqs/, ref/, bams/, counts/, quant/, qc/, eda/, de/, enrichment/)
+#   D_LOGS              per-rule log directory
+#   D_BENCHMARK         per-rule benchmark directory
+#   ENV_ALIGN           absolute path of the alignment and FASTQ QC conda env yaml
+#   ENV_QC              absolute path of the BAM QC conda env yaml
+#   ENV_R               absolute path of the R and Bioconductor conda env yaml
+#   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
+#   RNASEQ_LIBRARY_IDS  library ids to process
+#   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
+#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb"}
+#
+# The wrapper must also provide the raw reads of every library as
+# {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
+# (a rule or existing files; test.smk symlinks them from the sample sheet).
 #
 #+end_src
 *** FASTQ quality control
@@ -2197,7 +2215,7 @@ def test_broken_config_fails(validator, breaker):
 :header-args:python: :tangle ./tests/unit/test_module_contract.py
 :END:
 
-The module reads no config, so a wrapper in another repository can include it and supply each value from its own config keys.
+The module reads no config, so a wrapper in another repository can include it and supply each value from its own config keys. The comment at the top of the module names each variable the wrapper must define, and the test compares that list with the variables the rules use.
 
 #+begin_src python
 """workflows/rnaseq.smk is a module that takes every value from its wrapper."""
@@ -2213,6 +2231,30 @@ BODY = "\n".join(ln for ln in LINES if not ln.lstrip().startswith("#"))
 
 def test_module_reads_no_config():
     assert re.findall(r"\bconfig\b|^configfile:", BODY, flags=re.M) == []
+
+
+NAME = re.compile(r"\b(R_[A-Z_]+|D_[A-Z_]+|ENV_[A-Z_]+|RNASEQ_[A-Z_]+|SAMPLE_TSV|de_map)\b")
+USED = set(NAME.findall(BODY))
+LISTED = set(re.findall(r"^#   ([A-Za-z_]+)\s{2,}", HEADER, flags=re.M))
+
+
+def test_preamble_lists_every_wrapper_variable():
+    assert USED, "no wrapper variables found"
+    assert sorted(USED - LISTED) == []
+
+
+def test_preamble_lists_no_unused_variable():
+    assert sorted(LISTED - USED) == []
+
+
+def test_module_defines_no_constant():
+    assert re.findall(r"^(?:[A-Z][A-Z_]*|de_map)\s*=", BODY, flags=re.M) == []
+
+
+def test_scripts_run_through_repo_root():
+    calls = re.findall(r"=\s*f?\"(\S*scripts/\S+)\"", BODY)
+    assert calls, "no script paths found"
+    assert [c for c in calls if not c.startswith("{R_RNASEQ}/scripts/")] == []
 #+end_src
 ** Processes fro analysis of gene expression
 :PROPERTIES:

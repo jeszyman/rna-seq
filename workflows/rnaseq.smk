@@ -8,6 +8,23 @@
 # workflow using the "include:" directive.
 # (See https://snakemake.readthedocs.io/en/stable/snakefiles/modularization.html)
 #
+# The module reads no config. The including wrapper must define:
+#   R_RNASEQ            path of the rna-seq repository root (scripts run from R_RNASEQ/scripts)
+#   D_RNASEQ            output root (fastqs/, ref/, bams/, counts/, quant/, qc/, eda/, de/, enrichment/)
+#   D_LOGS              per-rule log directory
+#   D_BENCHMARK         per-rule benchmark directory
+#   ENV_ALIGN           absolute path of the alignment and FASTQ QC conda env yaml
+#   ENV_QC              absolute path of the BAM QC conda env yaml
+#   ENV_R               absolute path of the R and Bioconductor conda env yaml
+#   SAMPLE_TSV          sample sheet with a library_id column and the columns the design formulas name
+#   RNASEQ_LIBRARY_IDS  library ids to process
+#   RNASEQ_REFS         dict ref_name -> {"fasta": path, "gtf": path, "star_sa_bases": optional integer}
+#   de_map              dict experiment -> {"libs", "ref_name", "align_method", "design", "contrast", "tools", "orgdb"}
+#
+# The wrapper must also provide the raw reads of every library as
+# {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
+# (a rule or existing files; test.smk symlinks them from the sample sheet).
+#
 # ==============================================================================
 # FASTQ QC
 # ==============================================================================
