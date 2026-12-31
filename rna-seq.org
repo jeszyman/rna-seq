@@ -44,6 +44,7 @@ rna-seq/
 *** Change log
 
 - Development since last tag
+  - [2026-12-31 Thu] The R environment holds rtracklayer, which the tximport script calls, and the BAM quality control environment holds genePredToBed. Qualimap reads an uncompressed copy of the GTF file. One rule per reference writes the BED file that the RSeQC jobs read, where each RSeQC job wrote the same file before.
   - [2026-12-31 Thu] The exploratory script and the three differential expression scripts keep the sample-sheet rows of the libraries in the count matrix, in the order of its columns, and stop when a library is not in the sheet. They read the whole sheet in file order before, which failed or matched a design to the wrong libraries when the sheet held other libraries or another order.
   - [2026-12-31 Thu] The test inputs are public human RNA-seq reads (SEQC, SRA study SRP025982) that align to 5 Mb of GRCh38 chromosome 22, in place of random sequences. The test config has one experiment of six libraries, three of the Universal Human Reference RNA and three of the Human Brain Reference RNA. =tools/get_test_data.sh= downloads the runs and the reference and writes the same inputs on each run.
   - [2026-12-31 Thu] Each rule declares a concurrency cost, and the new config key =available-concurrency= sets the budget of a run. A config written before this change needs the key. No rule computes a different result.
@@ -548,6 +549,7 @@ channels:
 dependencies:
   - qualimap=2.3
   - rseqc=5.0.4
+  - ucsc-genepredtobed=482
   - ucsc-gtftogenepred=482
 #+end_src
 *** R and Bioconductor
@@ -567,6 +569,7 @@ dependencies:
   - bioconductor-limma=3.66.0
   - bioconductor-org.hs.eg.db=3.22.0
   - bioconductor-org.mm.eg.db=3.22.0
+  - bioconductor-rtracklayer=1.70.1
   - bioconductor-tximport=1.38.2
   - r-argparse=2.3.1
   - r-cowplot=1.2.0
@@ -1363,6 +1366,64 @@ saveRDS(list(design = design, logCPM = logCPM, pca = pca, y = y),
 :PROPERTIES:
 :ID:       2559a2dc-8f13-419c-bd84-00caf09eb9de
 :END:
+**** Annotation files
+:PROPERTIES:
+:ID:       edc28049-d1c8-4f73-8e9a-297f9dfd09c6
+:END:
+
+Qualimap reads an uncompressed GTF file, and RSeQC reads gene models in BED12 format. One job per reference writes each file, and the jobs of the libraries read them.
+
+#+begin_src snakemake
+# ==============================================================================
+# BAM QC (STAR path only)
+# ==============================================================================
+
+rule rnaseq_gtf_plain:
+    message: "Uncompressed copy of the GTF file"
+    conda: ENV_QC
+    input:
+        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_gtf_plain.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_rnaseq_gtf_plain.tsv"
+    resources:
+        concurrency = 10,
+    threads: 1
+    output:
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[GTF copy] $(date) ref={wildcards.ref_name}"
+
+        # gzip -cdf writes a file that is not compressed unchanged.
+        gzip -cdf "{input.gtf}" > "{output.gtf}"
+        """
+
+rule rnaseq_rseqc_bed:
+    message: "Gene models in BED12 format for RSeQC"
+    conda: ENV_QC
+    input:
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_rseqc_bed.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_rnaseq_rseqc_bed.tsv"
+    resources:
+        concurrency = 10,
+    threads: 1
+    output:
+        bed = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[RSeQC BED] $(date) ref={wildcards.ref_name}"
+
+        gtfToGenePred "{input.gtf}" /dev/stdout \
+          | genePredToBed /dev/stdin "{output.bed}"
+        """
+#+end_src
 **** RSeQC
 :PROPERTIES:
 :ID:       6b9c067a-3a0d-45a7-be44-47e38add4f13
@@ -1371,23 +1432,18 @@ saveRDS(list(design = design, logCPM = logCPM, pca = pca, y = y),
 RSeQC reports the distribution of the reads of one STAR alignment over gene features and the read coverage along gene bodies.
 
 #+begin_src snakemake
-# ==============================================================================
-# BAM QC (STAR path only)
-# ==============================================================================
-
 rule rnaseq_rseqc:
     message: "RSeQC gene body coverage and read distribution"
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+        bed = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_rseqc.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_rseqc.tsv"
     params:
         prefix = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}",
-        bed    = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
     resources:
         concurrency = 10,
     threads: 1
@@ -1401,14 +1457,10 @@ rule rnaseq_rseqc:
 
         mkdir -p "$(dirname "{params.prefix}")"
 
-        # Convert GTF to BED12 for RSeQC
-        gtfToGenePred "{input.gtf}" /dev/stdout | genePredToBed /dev/stdin "{params.bed}" || \
-          awk '$3=="transcript"' "{input.gtf}" | gtf2bed > "{params.bed}"
-
-        read_distribution.py -i "{input.bam}" -r "{params.bed}" \
+        read_distribution.py -i "{input.bam}" -r "{input.bed}" \
           > "{output.read_dist}"
 
-        geneBody_coverage.py -i "{input.bam}" -r "{params.bed}" \
+        geneBody_coverage.py -i "{input.bam}" -r "{input.bed}" \
           -o "{params.prefix}"
         """
 #+end_src
@@ -1425,7 +1477,7 @@ rule rnaseq_qualimap:
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.log",
     benchmark:
@@ -2370,6 +2422,8 @@ The module reads no config, so a wrapper in another repository can include it an
 import re
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[2]
 SMK = REPO / "workflows" / "rnaseq.smk"
 LINES = SMK.read_text().splitlines()
@@ -2409,6 +2463,37 @@ def test_every_rule_declares_a_concurrency_cost():
 def test_wrapper_sets_the_concurrency_budget():
     wrapper = (REPO / "workflows" / "test.smk").read_text()
     assert 'workflow.global_resources["concurrency"] = int(config["available-concurrency"])' in wrapper
+
+
+def rule_text(name):
+    found = [r for r in re.split(r"^rule ", BODY, flags=re.M)[1:] if r.startswith(name + ":")]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def env_packages(rel):
+    deps = yaml.safe_load((REPO / rel).read_text())["dependencies"]
+    return {d.split("=")[0] for d in deps}
+
+
+def test_environments_hold_the_tools_the_rules_call():
+    qc = env_packages("envs/rnaseq-qc-conda-env.yaml")
+    assert {"ucsc-gtftogenepred", "ucsc-genepredtobed", "rseqc", "qualimap"} <= qc
+    assert "bioconductor-rtracklayer" in env_packages("envs/rnaseq-r-conda-env.yaml")
+
+
+def test_rseqc_bed_is_the_output_of_one_rule():
+    bed = 'f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed"'
+    assert f"bed = {bed}" in rule_text("rnaseq_rseqc_bed").split("output:")[1]
+    rseqc = rule_text("rnaseq_rseqc")
+    assert f"bed = {bed}" in rseqc.split("input:")[1].split("log:")[0]
+    assert "gtfToGenePred" not in rseqc and "gtf2bed" not in rseqc
+
+
+def test_qualimap_reads_the_uncompressed_gtf():
+    plain = 'f"{D_RNASEQ}/ref/{{ref_name}}.gtf"'
+    assert f"gtf = {plain}" in rule_text("rnaseq_gtf_plain").split("output:")[1]
+    assert f"gtf = {plain}" in rule_text("rnaseq_qualimap").split("input:")[1].split("log:")[0]
 
 
 def test_scripts_run_through_repo_root():

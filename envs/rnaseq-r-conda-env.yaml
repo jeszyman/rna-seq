@@ -8,6 +8,7 @@ dependencies:
   - bioconductor-limma=3.66.0
   - bioconductor-org.hs.eg.db=3.22.0
   - bioconductor-org.mm.eg.db=3.22.0
+  - bioconductor-rtracklayer=1.70.1
   - bioconductor-tximport=1.38.2
   - r-argparse=2.3.1
   - r-cowplot=1.2.0

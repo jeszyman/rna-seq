@@ -406,19 +406,63 @@ rule rnaseq_eda:
 # BAM QC (STAR path only)
 # ==============================================================================
 
+rule rnaseq_gtf_plain:
+    message: "Uncompressed copy of the GTF file"
+    conda: ENV_QC
+    input:
+        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_gtf_plain.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_rnaseq_gtf_plain.tsv"
+    resources:
+        concurrency = 10,
+    threads: 1
+    output:
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[GTF copy] $(date) ref={wildcards.ref_name}"
+
+        # gzip -cdf writes a file that is not compressed unchanged.
+        gzip -cdf "{input.gtf}" > "{output.gtf}"
+        """
+
+rule rnaseq_rseqc_bed:
+    message: "Gene models in BED12 format for RSeQC"
+    conda: ENV_QC
+    input:
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
+    log:
+        cmd = f"{D_LOGS}/{{ref_name}}_rnaseq_rseqc_bed.log",
+    benchmark:
+        f"{D_BENCHMARK}/{{ref_name}}_rnaseq_rseqc_bed.tsv"
+    resources:
+        concurrency = 10,
+    threads: 1
+    output:
+        bed = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[RSeQC BED] $(date) ref={wildcards.ref_name}"
+
+        gtfToGenePred "{input.gtf}" /dev/stdout \
+          | genePredToBed /dev/stdin "{output.bed}"
+        """
 rule rnaseq_rseqc:
     message: "RSeQC gene body coverage and read distribution"
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+        bed = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_rseqc.log",
     benchmark:
         f"{D_BENCHMARK}/{{library_id}}_{{ref_name}}_rnaseq_rseqc.tsv"
     params:
         prefix = f"{D_RNASEQ}/qc/rseqc/{{library_id}}.{{ref_name}}",
-        bed    = f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed",
     resources:
         concurrency = 10,
     threads: 1
@@ -432,14 +476,10 @@ rule rnaseq_rseqc:
 
         mkdir -p "$(dirname "{params.prefix}")"
 
-        # Convert GTF to BED12 for RSeQC
-        gtfToGenePred "{input.gtf}" /dev/stdout | genePredToBed /dev/stdin "{params.bed}" || \
-          awk '$3=="transcript"' "{input.gtf}" | gtf2bed > "{params.bed}"
-
-        read_distribution.py -i "{input.bam}" -r "{params.bed}" \
+        read_distribution.py -i "{input.bam}" -r "{input.bed}" \
           > "{output.read_dist}"
 
-        geneBody_coverage.py -i "{input.bam}" -r "{params.bed}" \
+        geneBody_coverage.py -i "{input.bam}" -r "{input.bed}" \
           -o "{params.prefix}"
         """
 rule rnaseq_qualimap:
@@ -447,7 +487,7 @@ rule rnaseq_qualimap:
     conda: ENV_QC
     input:
         bam = f"{D_RNASEQ}/bams/{{library_id}}.{{ref_name}}.star.Aligned.sortedByCoord.out.bam",
-        gtf = lambda wc: RNASEQ_REFS[wc.ref_name]["gtf"],
+        gtf = f"{D_RNASEQ}/ref/{{ref_name}}.gtf",
     log:
         cmd = f"{D_LOGS}/{{library_id}}_{{ref_name}}_rnaseq_qualimap.log",
     benchmark:

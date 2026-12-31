@@ -3,6 +3,8 @@
 import re
 from pathlib import Path
 
+import yaml
+
 REPO = Path(__file__).resolve().parents[2]
 SMK = REPO / "workflows" / "rnaseq.smk"
 LINES = SMK.read_text().splitlines()
@@ -50,6 +52,42 @@ def test_wrapper_sets_the_concurrency_budget():
     assert (
         'workflow.global_resources["concurrency"] = int(config["available-concurrency"])'
         in wrapper
+    )
+
+
+def rule_text(name):
+    found = [
+        r for r in re.split(r"^rule ", BODY, flags=re.M)[1:] if r.startswith(name + ":")
+    ]
+    assert len(found) == 1, name
+    return found[0]
+
+
+def env_packages(rel):
+    deps = yaml.safe_load((REPO / rel).read_text())["dependencies"]
+    return {d.split("=")[0] for d in deps}
+
+
+def test_environments_hold_the_tools_the_rules_call():
+    qc = env_packages("envs/rnaseq-qc-conda-env.yaml")
+    assert {"ucsc-gtftogenepred", "ucsc-genepredtobed", "rseqc", "qualimap"} <= qc
+    assert "bioconductor-rtracklayer" in env_packages("envs/rnaseq-r-conda-env.yaml")
+
+
+def test_rseqc_bed_is_the_output_of_one_rule():
+    bed = 'f"{D_RNASEQ}/ref/{{ref_name}}.rseqc.bed"'
+    assert f"bed = {bed}" in rule_text("rnaseq_rseqc_bed").split("output:")[1]
+    rseqc = rule_text("rnaseq_rseqc")
+    assert f"bed = {bed}" in rseqc.split("input:")[1].split("log:")[0]
+    assert "gtfToGenePred" not in rseqc and "gtf2bed" not in rseqc
+
+
+def test_qualimap_reads_the_uncompressed_gtf():
+    plain = 'f"{D_RNASEQ}/ref/{{ref_name}}.gtf"'
+    assert f"gtf = {plain}" in rule_text("rnaseq_gtf_plain").split("output:")[1]
+    assert (
+        f"gtf = {plain}"
+        in rule_text("rnaseq_qualimap").split("input:")[1].split("log:")[0]
     )
 
 
