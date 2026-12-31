@@ -1,16 +1,13 @@
 # workflows/rnaseq.smk
 # ============================================================
-# AUTO-GENERATED — DO NOT EDIT DIRECTLY
-# Edits will be overwritten on next org-babel tangle.
-#
-# Source:  rna-seq.org
+# Tangled from rna-seq.org. Edit the org file, not this file.
+# The next tangle overwrites edits made here.
 # ============================================================
 #
 # This is a modular snakefile, intended to be incorporated into a larger
 # workflow using the "include:" directive.
 # (See https://snakemake.readthedocs.io/en/stable/snakefiles/modularization.html)
 #
-
 # ==============================================================================
 # FASTQ QC
 # ==============================================================================
@@ -43,7 +40,6 @@ rule rnaseq_fastp:
           --json "{output.json}" --html "{output.html}" \
           --thread {threads}
         """
-
 rule rnaseq_fastqc:
     message: "RNA-seq FastQC quality check"
     conda: ENV_ALIGN
@@ -68,7 +64,6 @@ rule rnaseq_fastqc:
           --outdir "{params.out_dir}" \
           --threads {threads}
         """
-
 # ==============================================================================
 # STAR Alignment
 # ==============================================================================
@@ -119,7 +114,6 @@ rule rnaseq_star_index:
 
         rm -rf "$tmpdir"
         """
-
 rule rnaseq_star_align:
     message: "STAR alignment of RNA-seq reads"
     conda: ENV_ALIGN
@@ -152,7 +146,6 @@ rule rnaseq_star_align:
 
         samtools index "{output.bam}"
         """
-
 rule rnaseq_featurecounts:
     message: "featureCounts gene-level quantification"
     conda: ENV_ALIGN
@@ -179,7 +172,6 @@ rule rnaseq_featurecounts:
           -T {threads} \
           "{input.bam}"
         """
-
 # ==============================================================================
 # Salmon Alignment
 # ==============================================================================
@@ -237,7 +229,6 @@ rule rnaseq_salmon_index:
 
         rm -rf "$tmpdir"
         """
-
 rule rnaseq_salmon_quant:
     message: "Salmon quasi-mapping quantification"
     conda: ENV_ALIGN
@@ -268,9 +259,8 @@ rule rnaseq_salmon_quant:
           -p {threads} \
           --validateMappings
         """
-
 # ==============================================================================
-# tximport (Salmon → gene-level counts)
+# tximport (Salmon transcript quantities to gene-level counts)
 # ==============================================================================
 
 rule rnaseq_tximport:
@@ -302,9 +292,8 @@ rule rnaseq_tximport:
           --gtf "{input.gtf}" \
           --out-rds "{output.rds}"
         """
-
 # ==============================================================================
-# Merge featureCounts (per-library → experiment matrix)
+# Merge featureCounts (per-library tables into one experiment matrix)
 # ==============================================================================
 
 rule rnaseq_merge_featurecounts:
@@ -334,7 +323,6 @@ rule rnaseq_merge_featurecounts:
         for df in frames[1:]:
             merged = merged.merge(df, on="Geneid")
         merged.to_csv(output.tsv, sep="\t", index=False)
-
 # ==============================================================================
 # Exploratory Data Analysis
 # ==============================================================================
@@ -377,7 +365,6 @@ rule rnaseq_eda:
           --out-pca "{output.pca}" \
           --out-rds "{output.rds}"
         """
-
 # ==============================================================================
 # BAM QC (STAR path only)
 # ==============================================================================
@@ -416,7 +403,6 @@ rule rnaseq_rseqc:
         geneBody_coverage.py -i "{input.bam}" -r "{params.bed}" \
           -o "{params.prefix}"
         """
-
 rule rnaseq_qualimap:
     message: "Qualimap RNA-seq QC"
     conda: ENV_QC
@@ -443,7 +429,6 @@ rule rnaseq_qualimap:
           --outdir "{params.out_dir}" \
           --java-mem-size=4G
         """
-
 # ==============================================================================
 # MultiQC
 # ==============================================================================
@@ -452,7 +437,7 @@ rule rnaseq_multiqc:
     message: "MultiQC aggregation of QC reports"
     conda: ENV_ALIGN
     input:
-        # MultiQC does NOT prompt inputs to run — list explicit trigger files
+        # MultiQC does not make its inputs run, so the trigger files are listed here.
         fastp = expand(
             f"{D_RNASEQ}/qc/{{library_id}}_fastp.json",
             library_id=RNASEQ_LIBRARY_IDS,
@@ -477,7 +462,6 @@ rule rnaseq_multiqc:
           --filename multiqc.html \
           --force
         """
-
 # ==============================================================================
 # Differential Expression
 # ==============================================================================
@@ -517,7 +501,6 @@ rule rnaseq_deseq2:
           --out-volcano "{output.volcano}" \
           --out-ma "{output.ma}"
         """
-
 rule rnaseq_edger:
     message: "Differential expression with edgeR"
     conda: ENV_R
@@ -553,7 +536,6 @@ rule rnaseq_edger:
           --out-volcano "{output.volcano}" \
           --out-ma "{output.ma}"
         """
-
 rule rnaseq_limma:
     message: "Differential expression with limma-voom"
     conda: ENV_R
@@ -589,7 +571,6 @@ rule rnaseq_limma:
           --out-volcano "{output.volcano}" \
           --out-ma "{output.ma}"
         """
-
 # ==============================================================================
 # Functional Enrichment
 # ==============================================================================
