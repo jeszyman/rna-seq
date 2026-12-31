@@ -44,7 +44,8 @@ rna-seq/
 *** Change log
 
 - Development since last tag
-  - [2026-12-31 Thu] The test inputs hold 10,000 read pairs per library, and a pair spans at most 100 kb of the reference. RSeQC gene body coverage of one library takes 10 to 20 seconds on them, against more than an hour on the test inputs before.
+  - [2026-12-31 Thu] The merged featureCounts matrix and the tximport object name each library by its id in the config. A pattern on the file path named them before, which failed for an id that holds a dot or, in the tximport object, does not start with "lib". The merge is the script =scripts/rnaseq_merge_featurecounts.py=, run in the alignment environment.
+  - [2026-12-31 Thu] The test inputs hold 10,000 read pairs per library, and a pair spans at most 100 kb of the reference. RSeQC gene body coverage takes 10 to 20 seconds per test library, where it did not finish in 10 minutes before.
   - [2026-12-31 Thu] The R environment holds rtracklayer, which the tximport script calls, and the BAM quality control environment holds genePredToBed. Qualimap reads an uncompressed copy of the GTF file. One rule per reference writes the BED file that the RSeQC jobs read, where each RSeQC job wrote the same file before.
   - [2026-12-31 Thu] The exploratory script and the three differential expression scripts keep the sample-sheet rows of the libraries in the count matrix, in the order of its columns, and stop when a library is not in the sheet. They read the whole sheet in file order before, which failed or matched a design to the wrong libraries when the sheet held other libraries or another order.
   - [2026-12-31 Thu] The test inputs are public human RNA-seq reads (SEQC, SRA study SRP025982) that align to 5 Mb of GRCh38 chromosome 22, in place of random sequences. The test config has one experiment of six libraries, three of the Universal Human Reference RNA and three of the Human Brain Reference RNA. =tools/get_test_data.sh= downloads the runs and the reference and writes the same inputs on each run.
@@ -769,6 +770,8 @@ The module takes paired-end FASTQ files to gene-level counts by two routes, STAR
 # {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
 # (a rule or existing files; test.smk symlinks them from the sample sheet).
 #
+import re
+
 #+end_src
 *** FASTQ quality control
 :PROPERTIES:
@@ -1139,6 +1142,7 @@ rule rnaseq_tximport:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_tximport.tsv"
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_tximport.R",
+        libs   = lambda wc: de_map[wc.experiment]["libs"],
     resources:
         concurrency = 10,
     threads: 1
@@ -1151,6 +1155,7 @@ rule rnaseq_tximport:
 
         Rscript {params.script} \
           --quant-files {input.quant_files} \
+          --library-ids {params.libs} \
           --gtf "{input.gtf}" \
           --out-rds "{output.rds}"
         """
@@ -1166,11 +1171,24 @@ library(tximport)
 parser <- ArgumentParser(description = "Import Salmon quant.sf files via tximport")
 parser$add_argument("--quant-files", nargs = "+", required = TRUE,
                     help = "Space-separated Salmon quant.sf file paths")
+parser$add_argument("--library-ids", nargs = "+", required = TRUE,
+                    help = "Library id of each quant.sf file, in the same order")
 parser$add_argument("--gtf", required = TRUE,
                     help = "GTF annotation file for tx2gene mapping")
 parser$add_argument("--out-rds", required = TRUE,
                     help = "Output RDS file path for tximport object")
 args <- parser$parse_args()
+
+# Name the quant files by the library ids the rule gives
+quant_files <- args$quant_files
+if (length(quant_files) != length(args$library_ids)) {
+  stop("--quant-files has ", length(quant_files), " files and --library-ids has ",
+       length(args$library_ids), " ids")
+}
+if (anyDuplicated(args$library_ids) > 0) {
+  stop("--library-ids holds a library more than once")
+}
+names(quant_files) <- args$library_ids
 
 # Build tx2gene from GTF
 gtf <- rtracklayer::import(args$gtf)
@@ -1178,10 +1196,6 @@ tx2gene <- unique(data.frame(
   TXNAME = gtf$transcript_id[!is.na(gtf$transcript_id)],
   GENEID = gtf$gene_id[!is.na(gtf$transcript_id)]
 ))
-
-# Name quant files by library ID (extract from path)
-quant_files <- args$quant_files
-names(quant_files) <- gsub(".*/(lib[0-9]+)\\..*", "\\1", quant_files)
 
 # Run tximport
 txi <- tximport(quant_files, type = "salmon", tx2gene = tx2gene)
@@ -1192,9 +1206,10 @@ saveRDS(txi, file = args$out_rds)
 *** Merge featureCounts
 :PROPERTIES:
 :ID:       ef4452b1-e5c7-4fde-a473-08e5a84c527f
+:header-args:python: :tangle ./scripts/rnaseq_merge_featurecounts.py
 :END:
 
-The rule joins the per-library featureCounts tables of one experiment into one matrix with a column per library.
+The rule joins the per-library featureCounts tables of one experiment into one matrix with a column per library, named by the experiment's library ids in the config.
 
 #+begin_src snakemake
 # ==============================================================================
@@ -1203,6 +1218,11 @@ The rule joins the per-library featureCounts tables of one experiment into one m
 
 rule rnaseq_merge_featurecounts:
     message: "Merge per-library featureCounts into experiment count matrix"
+    conda: ENV_ALIGN
+    wildcard_constraints:
+        # A table of one library has the same name ending, so only the names of
+        # experiments match.
+        experiment = "|".join(map(re.escape, de_map)),
     input:
         counts = lambda wc: expand(
             f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
@@ -1213,23 +1233,87 @@ rule rnaseq_merge_featurecounts:
         cmd = f"{D_LOGS}/{{experiment}}_rnaseq_merge_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_merge_featurecounts.tsv"
+    params:
+        script = f"{R_RNASEQ}/scripts/rnaseq_merge_featurecounts.py",
+        libs   = lambda wc: de_map[wc.experiment]["libs"],
     resources:
         concurrency = 10,
     threads: 1
     output:
         tsv = f"{D_RNASEQ}/counts/{{experiment}}.star.featurecounts.tsv",
-    run:
-        import pandas as pd
-        frames = []
-        for f in input.counts:
-            df = pd.read_csv(f, sep="\t", comment="#")
-            lib_col = df.columns[-1]  # last column is the count
-            lib_id = lib_col.split("/")[-1].split(".")[0]  # extract library_id
-            frames.append(df[["Geneid", lib_col]].rename(columns={lib_col: lib_id}))
-        merged = frames[0]
-        for df in frames[1:]:
-            merged = merged.merge(df, on="Geneid")
-        merged.to_csv(output.tsv, sep="\t", index=False)
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[merge featureCounts] $(date) experiment={wildcards.experiment}"
+
+        python3 {params.script} \
+          --counts {input.counts} \
+          --library-ids {params.libs} \
+          --out "{output.tsv}"
+        """
+#+end_src
+
+#+begin_src python
+#!/usr/bin/env python3
+# Tangled from rna-seq.org. Edit the org file, not this file.
+"""Join per-library featureCounts tables into one matrix with a column per library.
+
+Each input table holds one library: the columns Geneid, Chr, Start, End, Strand,
+and Length, then the count column, which featureCounts names by the BAM path.
+The output names each count column by the library id given for that table.
+
+Exit codes: 0 success, 1 a table has no count column or the tables differ in
+their genes, 2 wrong arguments.
+"""
+import argparse
+import csv
+import sys
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--counts", nargs="+", required=True,
+                        help="featureCounts tables, one per library")
+    parser.add_argument("--library-ids", nargs="+", required=True,
+                        help="library id of each table, in the same order")
+    parser.add_argument("--out", required=True, help="merged matrix (TSV)")
+    args = parser.parse_args()
+    if len(args.counts) != len(args.library_ids):
+        parser.error("--counts and --library-ids differ in length")
+    if len(set(args.library_ids)) != len(args.library_ids):
+        parser.error("--library-ids holds a library more than once")
+    return args
+
+
+def main():
+    args = parse_args()
+    genes, columns = None, []
+    for path in args.counts:
+        table_genes, counts = read_counts(path)
+        if genes is None:
+            genes = table_genes
+        elif table_genes != genes:
+            sys.exit(f"error: {path} lists other genes than {args.counts[0]}")
+        columns.append(counts)
+    with open(args.out, "w", newline="") as fh:
+        writer = csv.writer(fh, delimiter="\t", lineterminator="\n")
+        writer.writerow(["Geneid", *args.library_ids])
+        for gene, row in zip(genes, zip(*columns)):
+            writer.writerow([gene, *row])
+
+
+def read_counts(path):
+    """Return the gene ids and the last column, the counts, of one table."""
+    with open(path, newline="") as fh:
+        rows = list(csv.reader((line for line in fh if not line.startswith("#")),
+                               delimiter="\t"))
+    if not rows or rows[0][0] != "Geneid" or len(rows[0]) < 7:
+        sys.exit(f"error: {path} is not a featureCounts table with one count column")
+    return [row[0] for row in rows[1:]], [row[-1] for row in rows[1:]]
+
+
+if __name__ == "__main__":
+    main()
 #+end_src
 *** Exploratory data analysis
 :PROPERTIES:
@@ -2503,6 +2587,10 @@ def test_qualimap_reads_the_uncompressed_gtf():
     assert f"gtf = {plain}" in rule_text("rnaseq_qualimap").split("input:")[1].split("log:")[0]
 
 
+def test_no_rule_runs_python_outside_an_environment():
+    assert re.findall(r"^    run:", BODY, flags=re.M) == []
+
+
 def test_scripts_run_through_repo_root():
     calls = re.findall(r"=\s*f?\"(\S*scripts/\S+)\"", BODY)
     assert calls, "no script paths found"
@@ -2533,7 +2621,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 RSCRIPT = os.environ.get("RNASEQ_RSCRIPT") or shutil.which("Rscript")
-R_PACKAGES = ("argparse", "tidyverse", "DESeq2", "edgeR", "limma", "tximport", "clusterProfiler")
+R_PACKAGES = ("argparse", "tidyverse", "DESeq2", "edgeR", "limma", "tximport", "rtracklayer", "clusterProfiler")
 
 
 def r_packages_load():
@@ -2680,6 +2768,184 @@ def test_eda_matches_the_sheet_to_the_matrix_columns(inputs):
     assert design_rows.split() == LIBS
     assert is_trt.split() == ["0", "0", "0", "1", "1", "1"]
     assert columns.split() == LIBS
+#+end_src
+**** Merged featureCounts matrix
+:PROPERTIES:
+:ID:       e827742f-bb40-407d-befd-988a42b9ae4e
+:header-args:python: :tangle ./tests/unit/test_merge_featurecounts.py
+:END:
+
+The merge script names each count column by the library id given for its table. The test ids hold a dot, a hyphen, and a leading digit, which a pattern on the BAM path does not recover.
+
+#+begin_src python
+"""scripts/rnaseq_merge_featurecounts.py names each count column by the library id given for it."""
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+SCRIPT = REPO / "scripts" / "rnaseq_merge_featurecounts.py"
+HEADER = "Geneid\tChr\tStart\tEnd\tStrand\tLength\t"
+
+
+def write_table(path, bam, counts, genes=("g1", "g2", "g3")):
+    lines = ['# Program:featureCounts v2.1.1; Command:"featureCounts" "-a" "x.gtf"', HEADER + bam]
+    lines += [f"{g}\t22\t1\t100\t+\t100\t{c}" for g, c in zip(genes, counts)]
+    path.write_text("\n".join(lines) + "\n")
+
+
+def run(tmp_path, tables, ids):
+    out = tmp_path / "merged.tsv"
+    done = subprocess.run(
+        [sys.executable, str(SCRIPT), "--counts", *map(str, tables),
+         "--library-ids", *ids, "--out", str(out)],
+        capture_output=True, text=True,
+    )
+    return done, out
+
+
+def test_columns_take_the_given_library_ids(tmp_path):
+    a, b = tmp_path / "a.tsv", tmp_path / "b.tsv"
+    write_table(a, "bams/7T.rep.1.GRCh38.star.Aligned.sortedByCoord.out.bam", [5, 0, 12])
+    write_table(b, "bams/N-2.GRCh38.star.Aligned.sortedByCoord.out.bam", [1, 2, 3])
+    done, out = run(tmp_path, [a, b], ["7T.rep.1", "N-2"])
+    assert done.returncode == 0, done.stderr
+    assert out.read_text() == "Geneid\t7T.rep.1\tN-2\ng1\t5\t1\ng2\t0\t2\ng3\t12\t3\n"
+
+
+def test_tables_with_other_genes_stop_the_merge(tmp_path):
+    a, b = tmp_path / "a.tsv", tmp_path / "b.tsv"
+    write_table(a, "a.bam", [5, 0, 12])
+    write_table(b, "b.bam", [1, 2, 3], genes=("g1", "g3", "g2"))
+    done, out = run(tmp_path, [a, b], ["A", "B"])
+    assert done.returncode == 1
+    assert "lists other genes" in done.stderr
+    assert not out.exists()
+
+
+def test_one_id_per_table_is_required(tmp_path):
+    a = tmp_path / "a.tsv"
+    write_table(a, "a.bam", [5, 0, 12])
+    done, _ = run(tmp_path, [a], ["A", "B"])
+    assert done.returncode == 2
+    assert "differ in length" in done.stderr
+#+end_src
+**** tximport library names
+:PROPERTIES:
+:ID:       6d74d4c2-d82d-4a44-b240-927db03ea5df
+:header-args:python: :tangle ./tests/unit/test_tximport.py
+:END:
+
+The tximport script names each library by the id given for its quant.sf file, and the counts of a gene are the sum over its transcripts.
+
+#+begin_src python
+"""scripts/rnaseq_tximport.R names each library by the id given for its quant.sf file."""
+import subprocess
+
+from conftest import REPO, RSCRIPT, needs_r
+
+pytestmark = needs_r
+
+GTF = "\n".join(
+    f'22\ttest\t{feature}\t{start}\t{start + 999}\t.\t+\t.\tgene_id "{gene}"; transcript_id "{tx}";'
+    for gene, tx, start in [("gA", "tA1", 1), ("gA", "tA2", 1), ("gB", "tB1", 5001)]
+    for feature in ("transcript", "exon")
+) + "\n"
+QUANT = "Name\tLength\tEffectiveLength\tTPM\tNumReads\ntA1\t1000\t800\t{0}\t{1}\ntA2\t1000\t800\t{0}\t{2}\ntB1\t1000\t800\t{0}\t{3}\n"
+
+
+def run(tmp_path, ids):
+    (tmp_path / "genes.gtf").write_text(GTF)
+    # Directory names as the rule writes them: {library_id}.{ref_name}.salmon
+    quants = []
+    for name, reads in [("7T.1", (10, 20, 30)), ("N-2", (1, 2, 3))]:
+        d = tmp_path / f"{name}.GRCh38.salmon"
+        d.mkdir()
+        (d / "quant.sf").write_text(QUANT.format(1000, *reads))
+        quants.append(str(d / "quant.sf"))
+    rds = tmp_path / "txi.rds"
+    done = subprocess.run(
+        [RSCRIPT, str(REPO / "scripts" / "rnaseq_tximport.R"),
+         "--quant-files", *quants, "--library-ids", *ids,
+         "--gtf", str(tmp_path / "genes.gtf"), "--out-rds", str(rds)],
+        capture_output=True, text=True,
+    )
+    return done, rds
+
+
+def test_columns_take_the_given_library_ids_and_transcripts_sum_to_genes(tmp_path):
+    done, rds = run(tmp_path, ["7T.1", "N-2"])
+    assert done.returncode == 0, done.stderr
+    show = subprocess.run(
+        [RSCRIPT, "-e",
+         f'x <- readRDS("{rds}"); cat(colnames(x$counts), "\\n"); cat(rownames(x$counts), "\\n"); cat(x$counts["gA", ], x$counts["gB", ], "\\n")'],
+        capture_output=True, text=True,
+    )
+    assert show.returncode == 0, show.stderr
+    columns, genes, counts = show.stdout.strip().split("\n")
+    assert columns.split() == ["7T.1", "N-2"]
+    assert genes.split() == ["gA", "gB"]
+    assert [float(c) for c in counts.split()] == [30, 3, 30, 3]
+
+
+def test_one_id_per_quant_file_is_required(tmp_path):
+    done, rds = run(tmp_path, ["7T.1"])
+    assert done.returncode != 0
+    assert "--library-ids has 1 ids" in done.stderr
+    assert not rds.exists()
+#+end_src
+**** Wrapper dry runs
+:PROPERTIES:
+:ID:       1327a3b7-b048-4106-aecd-70b44d489912
+:header-args:python: :tangle ./tests/unit/test_wrapper.py
+:END:
+
+The tests plan the fixture run under Snakemake and skip when Snakemake is not on the path.
+
+#+begin_src python
+"""Dry runs of the test wrapper under Snakemake."""
+import shutil
+import subprocess
+
+import pytest
+import yaml
+from conftest import REPO
+
+SNAKEMAKE = shutil.which("snakemake")
+pytestmark = pytest.mark.skipif(not SNAKEMAKE, reason="snakemake is not on PATH")
+
+
+def dry_run(*extra):
+    return subprocess.run(
+        [SNAKEMAKE, "-s", "workflows/test.smk", "-n", "-p", "--forceall", *extra],
+        cwd=REPO, capture_output=True, text=True,
+    )
+
+
+def test_dry_run_plans_the_fixture():
+    done = dry_run()
+    assert done.returncode == 0, done.stderr[-2000:]
+
+
+def test_merge_rule_does_not_match_a_table_of_one_library():
+    # The two featureCounts rules write names with the same ending. A merge rule
+    # that matched {library_id}.{ref_name} as an experiment failed in a run.
+    table = "tests/full/rnaseq/counts/SRR896663.GRCh38_chr22_slice.star.featurecounts.tsv"
+    done = dry_run("--allowed-rules", "rnaseq_merge_featurecounts", "--", table)
+    assert "KeyError" not in done.stdout + done.stderr
+
+
+def test_library_id_with_a_dot_reaches_the_merge_and_tximport(tmp_path):
+    sheet = (REPO / "config" / "samples_test.tsv").read_text().replace("SRR896663\t", "SRR896663.1\t")
+    (tmp_path / "samples.tsv").write_text(sheet)
+    cfg = yaml.safe_load((REPO / "config" / "test.yaml").read_text())
+    cfg["sample-tsv-path"] = str(tmp_path / "samples.tsv")
+    exp = cfg["de-map"]["uhrr_vs_hbrr"]
+    exp["libs"] = ["SRR896663.1" if lib == "SRR896663" else lib for lib in exp["libs"]]
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump(cfg))
+    done = dry_run("--configfile", str(tmp_path / "config.yaml"))
+    assert done.returncode == 0, done.stderr[-2000:]
+    assert done.stdout.count("--library-ids SRR896663.1 SRR896679 ") == 2
 #+end_src
 **** Test inputs
 :PROPERTIES:

@@ -25,6 +25,7 @@
 # {D_RNASEQ}/fastqs/{library_id}.raw_R1.fastq.gz and .raw_R2.fastq.gz
 # (a rule or existing files; test.smk symlinks them from the sample sheet).
 #
+import re
 # ==============================================================================
 # FASTQ QC
 # ==============================================================================
@@ -310,6 +311,7 @@ rule rnaseq_tximport:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_tximport.tsv"
     params:
         script = f"{R_RNASEQ}/scripts/rnaseq_tximport.R",
+        libs   = lambda wc: de_map[wc.experiment]["libs"],
     resources:
         concurrency = 10,
     threads: 1
@@ -322,6 +324,7 @@ rule rnaseq_tximport:
 
         Rscript {params.script} \
           --quant-files {input.quant_files} \
+          --library-ids {params.libs} \
           --gtf "{input.gtf}" \
           --out-rds "{output.rds}"
         """
@@ -331,6 +334,11 @@ rule rnaseq_tximport:
 
 rule rnaseq_merge_featurecounts:
     message: "Merge per-library featureCounts into experiment count matrix"
+    conda: ENV_ALIGN
+    wildcard_constraints:
+        # A table of one library has the same name ending, so only the names of
+        # experiments match.
+        experiment = "|".join(map(re.escape, de_map)),
     input:
         counts = lambda wc: expand(
             f"{D_RNASEQ}/counts/{{library_id}}.{{ref_name}}.star.featurecounts.tsv",
@@ -341,23 +349,24 @@ rule rnaseq_merge_featurecounts:
         cmd = f"{D_LOGS}/{{experiment}}_rnaseq_merge_featurecounts.log",
     benchmark:
         f"{D_BENCHMARK}/{{experiment}}_rnaseq_merge_featurecounts.tsv"
+    params:
+        script = f"{R_RNASEQ}/scripts/rnaseq_merge_featurecounts.py",
+        libs   = lambda wc: de_map[wc.experiment]["libs"],
     resources:
         concurrency = 10,
     threads: 1
     output:
         tsv = f"{D_RNASEQ}/counts/{{experiment}}.star.featurecounts.tsv",
-    run:
-        import pandas as pd
-        frames = []
-        for f in input.counts:
-            df = pd.read_csv(f, sep="\t", comment="#")
-            lib_col = df.columns[-1]  # last column is the count
-            lib_id = lib_col.split("/")[-1].split(".")[0]  # extract library_id
-            frames.append(df[["Geneid", lib_col]].rename(columns={lib_col: lib_id}))
-        merged = frames[0]
-        for df in frames[1:]:
-            merged = merged.merge(df, on="Geneid")
-        merged.to_csv(output.tsv, sep="\t", index=False)
+    shell:
+        """
+        exec &>> "{log.cmd}"
+        echo "[merge featureCounts] $(date) experiment={wildcards.experiment}"
+
+        python3 {params.script} \
+          --counts {input.counts} \
+          --library-ids {params.libs} \
+          --out "{output.tsv}"
+        """
 # ==============================================================================
 # Exploratory Data Analysis
 # ==============================================================================

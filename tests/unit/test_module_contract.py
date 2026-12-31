@@ -91,6 +91,10 @@ def test_qualimap_reads_the_uncompressed_gtf():
     )
 
 
+def test_no_rule_runs_python_outside_an_environment():
+    assert re.findall(r"^    run:", BODY, flags=re.M) == []
+
+
 def test_scripts_run_through_repo_root():
     calls = re.findall(r"=\s*f?\"(\S*scripts/\S+)\"", BODY)
     assert calls, "no script paths found"
