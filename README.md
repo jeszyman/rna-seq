@@ -1,10 +1,23 @@
 
+# Table of Contents
+
+-   [Project overview](#project-overview)
+-   [Key files](#key-files)
+-   [Directory structure](#directory-structure)
+-   [Change log](#change-log)
+-   [Working in this repo](#working-in-this-repo)
+
+
+<a id="project-overview"></a>
+
 # Project overview
 
 This repository holds a [Snakemake](https://snakemake.readthedocs.io) workflow for bulk RNA sequencing of paired-end libraries, from FASTQ files to differential expression and functional enrichment. The workflow trims reads with fastp and checks them with FastQC. It counts reads per gene by STAR alignment with featureCounts and by Salmon quantification with tximport, and the config names the methods to run for an experiment. The workflow tests differential expression with DESeq2, edgeR, and limma-voom, and it tests the genes a tool calls significant for Gene Ontology and KEGG enrichment with clusterProfiler. It reports alignment quality with RSeQC, Qualimap, and MultiQC, and it plots a principal component analysis of an experiment's count matrix.  
 
 The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 22 (see Test data provenance in [rna-seq.org](rna-seq.org)).  
 
+
+<a id="key-files"></a>
 
 # Key files
 
@@ -14,6 +27,8 @@ The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 
 -   [config/samples\_test.tsv](config/samples_test.tsv) is the test sample sheet, with one row per library.
 -   [scripts/](scripts/) holds the R and Python scripts the rules call.
 
+
+<a id="directory-structure"></a>
 
 # Directory structure
 
@@ -32,6 +47,8 @@ The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 
         ├── unit/          pytest tests
         └── full/inputs/   test inputs
 
+
+<a id="change-log"></a>
 
 # Change log
 
@@ -53,6 +70,8 @@ The test inputs are public human RNA-seq reads that align to 5 Mb of chromosome 
 -   <span class="timestamp-wrapper"><span class="timestamp">[2022-10-28 Fri] </span></span> Stable 1.0.1 libraries\_tsv naming abstracted
 -   <span class="timestamp-wrapper"><span class="timestamp">[2022-10-28 Fri] </span></span> Stable 1.0.0 Basic edgeR run
 
+
+<a id="working-in-this-repo"></a>
 
 # Working in this repo
 
